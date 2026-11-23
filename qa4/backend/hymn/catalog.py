@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Optional
 
@@ -19,7 +20,18 @@ SERIES_TO_ES = {
 ES_TO_SERIES = {v: k for k, v in SERIES_TO_ES.items()}
 
 DEFAULT_JSON = Path(r"G:\PanAI4.0专用\索引数据\panai4_hymns\02_清洗JSON\chunks_hymns.json")
-DEFAULT_INDEX = "panai4_hymns"
+DEFAULT_INDEX = "panai4_hymns"  # 仅 ensure_loaded(es=...) 使用；当前运行时调用方不传 es
+
+
+def _resolve_catalog_json(json_path: Optional[Path] = None) -> Path:
+    """显式路径 > QA4_HYMN_CATALOG_JSON > DEFAULT_JSON。"""
+    if json_path is not None:
+        return Path(json_path)
+    env = (os.environ.get("QA4_HYMN_CATALOG_JSON") or "").strip()
+    if env:
+        return Path(env)
+    return DEFAULT_JSON
+
 
 
 class HymnCatalog:
@@ -71,7 +83,7 @@ class HymnCatalog:
                 return
             except Exception as e:
                 logger.warning("ES 加载诗歌目录失败，回退本地：%s", type(e).__name__)
-        path = Path(json_path) if json_path else DEFAULT_JSON
+        path = _resolve_catalog_json(json_path)
         self._nums, self._rows = _load_from_jsonl(path)
         self._source = str(path)
 
@@ -117,7 +129,9 @@ def _load_from_jsonl(path: Path) -> tuple[dict[str, set[int]], list[dict[str, An
     out = _empty()
     rows: list[dict[str, Any]] = []
     if not path.is_file():
-        raise FileNotFoundError(f"诗歌清洗 JSON 不存在：{path}")
+        raise FileNotFoundError(
+            f"诗歌清洗 JSON 不存在：{path}；请设置 QA4_HYMN_CATALOG_JSON"
+        )
     with path.open(encoding="utf-8") as f:
         for line in f:
             line = line.strip()
