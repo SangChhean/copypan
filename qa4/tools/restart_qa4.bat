@@ -31,13 +31,15 @@ exit /b 1
 set "QA4_LOG_STEP8_TOKENS=0"
 if /I "%OPT3%"=="log8" set "QA4_LOG_STEP8_TOKENS=1"
 if /I "%MODE%"=="fake" if not defined QA4_FAKE_STREAM_DELAY_MS set "QA4_FAKE_STREAM_DELAY_MS=25"
+REM Local console request tracing; never ship this env to server (see stage7_server_checklist.md)
+set "QA4_DEBUG_TRACE=1"
 
 set "QA4_ROOT=G:\copypan\qa4"
 set "BACKEND=%QA4_ROOT%\backend"
 set "FRONTEND=%QA4_ROOT%\frontend"
 set "ENVFILE=%BACKEND%\.env"
 set "PY=%BACKEND%\.venv\Scripts\python.exe"
-set "LOGDIR=G:\PanAI4.0×¨ÓÃ\logs\qa4_run"
+set "LOGDIR=%QA4_ROOT%\logs\qa4_run"
 set "QA4_ENV_FILE=%ENVFILE%"
 set "QA4_PROMPT_CHANNEL=%CHANNEL%"
 
