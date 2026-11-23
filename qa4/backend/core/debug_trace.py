@@ -24,8 +24,6 @@ _STEP_PURPOSE = {
     "step5": "推荐词",
     "step7": "材料把关",
     "step8": "回答",
-    "step8_bible_ministry": "职事摘要",
-    "step8_excerpt": "摘录",
     "translate": "翻译",
 }
 

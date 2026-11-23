@@ -23,7 +23,6 @@
   "definition_max_chars": 1500,
   "devine_max_items": 2,
   "step8_max_tokens": 6000,
-  "step8_excerpt_max_tokens": 4096,
   "json_max_tokens": 2000,
   "traces": {
     "store_question_text": true,

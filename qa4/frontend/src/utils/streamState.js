@@ -158,9 +158,6 @@ function decorateInline(chunk) {
     .replace(/〔未核实〕/g, '<mark class="unverified">〔未核实〕</mark>')
 }
 
-/** 摘录专用标题（简/繁）；英译侧由后端 mask 保原行。 */
-const EXCERPT_TITLE_TEXTS = new Set(['重点原文摘录', '重點原文摘錄'])
-
 /** 对正文做朴素 HTML 标记（非 Markdown）。「## 」「### 」行转标题；半行不报错。 */
 export function decorateAnswerHtml(body) {
   const lines = String(body || '').split(/\r?\n/)
@@ -170,10 +167,6 @@ export function decorateAnswerHtml(body) {
         return `<div class="a-sub">${decorateInline(line.slice(4))}</div>`
       }
       if (line.startsWith('## ')) {
-        const title = line.slice(3).trim()
-        if (EXCERPT_TITLE_TEXTS.has(title)) {
-          return `<div class="excerpt-title">${decorateInline(title)}</div>`
-        }
         return `<div class="a-title">${decorateInline(line.slice(3))}</div>`
       }
       return decorateInline(line)
@@ -339,11 +332,6 @@ export function showMinistryDisclaimer(m) {
   const plain = String(m.plainDisplay || m.plain || '').trim()
   if (!plain) return false
   return plain.includes('「') && plain.includes('」')
-}
-
-/** 回答页脚「详情」入口：界面暂时隐藏（不删后端字段与详情相关代码）。 */
-export function showAnswerDetailLink(_m) {
-  return false
 }
 
 export function ttsTextOverLimit(text) {

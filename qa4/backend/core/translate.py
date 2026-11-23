@@ -168,25 +168,6 @@ def to_traditional(text: str) -> str:
         raise RuntimeError(f"简繁转换失败：{type(e).__name__}") from e
 
 
-_EXCERPT_TITLE_LINE_RE = re.compile(r"(?m)^##\s*(重点原文摘录|重點原文摘錄)\s*$")
-_EXCERPT_TITLE_PH = "@@EXCERPT_TITLE_LINE@@"
-
-
-def mask_excerpt_title_line(text: str) -> tuple[str, Optional[str]]:
-    """英译前保护摘录标题行（含 ##），避免 Gemini 丢掉标题格式。"""
-    src = text or ""
-    m = _EXCERPT_TITLE_LINE_RE.search(src)
-    if not m:
-        return src, None
-    return _EXCERPT_TITLE_LINE_RE.sub(_EXCERPT_TITLE_PH, src, count=1), m.group(0)
-
-
-def unmask_excerpt_title_line(text: str, original_line: Optional[str]) -> str:
-    if not original_line:
-        return text or ""
-    return (text or "").replace(_EXCERPT_TITLE_PH, original_line)
-
-
 def mask_en_citations(text: str) -> tuple[str, dict[str, str]]:
     """送 Gemini 前保护引用编号：先「引号+数字」，再「[n]」→ [REF:i]。"""
     src = text or ""
@@ -480,11 +461,9 @@ def translate_answer(
                 body = body.split(marker, 1)[0]
                 break
         body = body.rstrip()
-        body, excerpt_line = mask_excerpt_title_line(body)
         masked, ph_map = mask_en_citations(body)
         translated = gemini_translate_en(masked) if masked.strip() else ""
         translated = unmask_en_citations(translated, ph_map)
-        translated = unmask_excerpt_title_line(translated, excerpt_line)
         en_sources = translate_sources_to_en(sources)
         return {"answer": translated, "sources": en_sources}
     raise ValueError(f"不支持的目标语言: {target_lang}")

@@ -18,7 +18,6 @@ import {
   directHasReadingJsonHtml,
   showAnswerLangBar,
   showTtsButton,
-  showAnswerDetailLink,
   isTipOnlyAnswer,
   htmlToPlainText,
   directPlainForTts,
@@ -549,11 +548,6 @@ describe('streamState', () => {
     expect(showTtsButton({ plain: '', directs: life })).toBe(true)
   })
 
-  it('showAnswerDetailLink_always_hidden', () => {
-    expect(showAnswerDetailLink({ doneMeta: { request_id: 'r1' } })).toBe(false)
-    expect(showAnswerDetailLink(null)).toBe(false)
-  })
-
   it('showTtsButton_hides_for_feast_keeps_for_life', () => {
     const feast = [
       {
@@ -712,22 +706,6 @@ describe('streamState', () => {
     expect(() => decorateAnswerHtml('##')).not.toThrow()
     expect(decorateAnswerHtml('##')).toBe('##')
     expect(decorateAnswerHtml('###')).toBe('###')
-  })
-
-  it('decorateAnswerHtml_excerpt_title_uses_dedicated_class', () => {
-    const html = decorateAnswerHtml(
-      '## 重点原文摘录\n罗马书生命读经第13篇（第十三篇　在我们肉体中律法的捆绑（二））\n「原文」',
-    )
-    expect(html).toMatch(/<div class="excerpt-title">重点原文摘录<\/div>/)
-    expect(html).not.toMatch(/<div class="a-title">重点原文摘录<\/div>/)
-    expect(html).toContain('罗马书生命读经第13篇')
-    expect(html).toContain('class="quote"')
-    expect(html).not.toContain('重点原文摘录：')
-    const trad = decorateAnswerHtml('## 重點原文摘錄\n範圍\n「原文」')
-    expect(trad).toMatch(/<div class="excerpt-title">重點原文摘錄<\/div>/)
-    const plain = decorateAnswerHtml('## 总标题\n正文')
-    expect(plain).toMatch(/<div class="a-title">总标题<\/div>/)
-    expect(plain).not.toContain('excerpt-title')
   })
 
   it('citations_renumber_by_first_appearance_and_drop_unused', () => {

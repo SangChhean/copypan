@@ -601,14 +601,6 @@ class PipelineFakeLLM:
         self.calls.append({"op": "complete", "role": role, "step": step, "content": content, "system": system, "cache": cache})
         if step == "step2":
             text = self._step2(content)
-        elif step == "step8_excerpt":
-            found = _PASSAGE_RE.findall(content)
-            if found:
-                first = (found[0][1] or "").strip()
-                quote = first[:24] if len(first) > 24 else first
-                text = f"「{quote}」" if quote else ""
-            else:
-                text = ""
         else:
             data = await self._json_for(step, content, system)
             text = _json.dumps(data, ensure_ascii=False)
@@ -629,53 +621,11 @@ class PipelineFakeLLM:
         res = await self.complete(role, system, messages, step=step, max_tokens=max_tokens, cache=cache)
         return parse_json_loose(res.text), res
 
-    def _step8_excerpt_text(self, content: str) -> str:
-        found = _PASSAGE_RE.findall(content)
-        if found:
-            first = (found[0][1] or "").strip()
-            quote = first[:24] if len(first) > 24 else first
-            return f"「{quote}」" if quote else ""
-        return ""
-
-    def _step8_bible_ministry_text(self, content: str) -> str:
-        """经文相关职事信息：从 [n] 段抽「」；【错引】则造一段不在材料里的话。"""
-        found = _PASSAGE_RE.findall(content)
-        if "【错引】" in content:
-            quote = "这句话不在任何职事段落里"
-            n1 = int(found[0][0]) if found else 1
-        elif found:
-            first = found[0][1].strip()
-            # 跳过「[来源：…]」行，取下一段正文（findall 已是编号后第一行；来源头在同行时取后半）
-            body = first
-            if body.startswith("[来源："):
-                # 下一块：用全文再找编号后第二行
-                import re as _re2
-
-                m = _re2.search(rf"\[{found[0][0]}\][^\n]*\n(?:\[来源：[^\]]*\]\n)?([^\n]+)", content)
-                body = (m.group(1) if m else first).strip()
-            quote = body[2:18] if len(body) > 18 else body
-            n1 = int(found[0][0])
-        else:
-            return "没有找到与这节经文相关的职事信息。"
-        return (
-            f"## 占位经文职事要点\n\n"
-            f"【核心要点】「{quote}」{n1}\n\n"
-            f"**展开**\n"
-            f"「{quote}」{n1}\n\n"
-            f"【引用书目】\n"
-            f"{n1} 示例文集占位书目"
-        )
-
     async def stream(self, role, system, messages, *, step, max_tokens=None, cache=None):
         t0 = time.perf_counter()
         content = _content_of(system, messages)
         self.calls.append({"op": "stream", "role": role, "step": step, "content": content})
-        if step == "step8_excerpt":
-            text = self._step8_excerpt_text(content)
-        elif step == "step8_bible_ministry":
-            text = self._step8_bible_ministry_text(content)
-        else:
-            text = self._step8_text(content)
+        text = self._step8_text(content)
         # 约 60 块：按 5 字切（300 字 → 60 块）
         chunk_size = 5
         chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)] or [""]

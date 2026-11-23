@@ -174,16 +174,6 @@
               <span v-if="m.elapsed != null && m.elapsed !== ''" class="qa-meta-time">{{ m.elapsed }}s</span>
               <span class="qa-meta-cost">${{ Number(m.cost || 0).toFixed(4) }}</span>
             </div>
-            <div v-if="showDetailEntry(m)" class="qa-meta detail-line">
-              <button type="button" class="linkish" @click="m.showDetail = !m.showDetail">
-                {{ m.showDetail ? '收起详情' : '详情' }}
-              </button>
-              <div v-if="m.showDetail" class="detail-box">
-                <div v-if="m.doneMeta.request_id">request_id={{ m.doneMeta.request_id }}</div>
-                <div v-if="m.doneMeta.plan_source">source={{ m.doneMeta.plan_source }}</div>
-              </div>
-            </div>
-
             <div v-if="m.error" class="qa-request-fail">
               <div class="qa-request-fail-text">{{ m.error }}</div>
               <button type="button" class="qa-retry-btn" :disabled="loading" @click="retryLast(m)">重试</button>
@@ -429,7 +419,6 @@ import {
   showAnswerLangBar,
   showTtsButton,
   showMinistryDisclaimer as showMinistryDisclaimerFn,
-  showAnswerDetailLink,
   directHasReadingJsonHtml,
   directPlainForTts,
   defaultMapNoteExpandedIndices,
@@ -600,18 +589,6 @@ onBeforeUnmount(() => {
   stopTTS()
 })
 
-/** 管理员路径或 ?dev=1 时显示详情（含 request_id）。保留逻辑；界面入口由 showAnswerDetailLink 关闭。 */
-const showDevMeta = computed(() => {
-  if (route.query.dev === '1' || route.query.dev === 'true') return true
-  if (typeof localStorage !== 'undefined' && localStorage.getItem('qa4_admin_token')) return true
-  return true
-})
-
-/** 页脚「详情」：规格上隐藏，不删详情组件代码。 */
-function showDetailEntry(m) {
-  return showAnswerDetailLink(m) && showDevMeta.value && !!(m && m.doneMeta)
-}
-
 function logout() {
   clearAuth()
   router.push('/login')
@@ -762,7 +739,6 @@ async function submit() {
     elapsed: '',
     cost: 0,
     notFoundMsg: '',
-    showDetail: false,
     error: null,
     feedback: null,
     feedbackSubmitting: false,
@@ -1596,13 +1572,6 @@ async function stopAndTranscribe() {
   color: var(--color-text);
   line-height: 1.4;
 }
-.qa-answer-body :deep(.excerpt-title) {
-  font-size: 1.25em;
-  font-weight: 700;
-  margin: 0 0 12px 0;
-  color: var(--color-primary);
-  line-height: 1.4;
-}
 .qa-answer-body :deep(.a-sub) {
   font-size: 1.02em;
   font-weight: 600;
@@ -1735,22 +1704,6 @@ async function stopAndTranscribe() {
 .choose-name { font-weight: 400; color: var(--color-text-secondary); margin-left: 6px; }
 .choose-snip { display: block; margin-top: 4px; font-size: 13px; color: var(--color-text-secondary); }
 .hymn-ministry { margin-top: 8px; }
-.detail-line { margin-top: 6px; }
-.linkish {
-  background: none;
-  border: none;
-  color: var(--color-link);
-  text-decoration: underline;
-  cursor: pointer;
-  padding: 0;
-  font-size: 13px;
-}
-.detail-box {
-  margin-top: 4px;
-  font-family: ui-monospace, monospace;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
 
 .qa-actions {
   display: flex;

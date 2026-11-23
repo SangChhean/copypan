@@ -7,15 +7,11 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Optional
-from unittest.mock import AsyncMock
 
 _BACKEND = Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from pipeline.step08_answer import targeted_summary
 from retrieval.feast_html import (
     feast_message_to_block,
     outline_lines_from_docs,
@@ -194,50 +190,6 @@ class TestFeastHtml(unittest.TestCase):
             self.assertIn("feast-outline", r.blocks[0]["html"])
 
         asyncio.run(_run())
-
-    def test_excerpt_verify_quotes(self):
-        from pipeline.context import RequestContext
-        from pipeline.schemas import Plan
-
-        class StubLLM:
-            def __init__(self, text: str):
-                self.text = text
-                self.calls = []
-
-            async def stream(self, *a, **k):
-                self.calls.append(k)
-                yield self.text
-
-        blk = feast_message_to_block(
-            _DOCS,
-            book_title="2020年夏季训练",
-            message_title="篇题甲",
-            message_number=1,
-            year=2020,
-            month_code="04",
-        )
-        ok_line = next(s["text"] for s in blk["segments"] if s["kind"] == "outline")
-        llm_ok = StubLLM(f"「{ok_line}」")
-        ctx = RequestContext(request_id="t", question="q", question_orig="q")
-        ctx.plan = Plan(main_type="节期纲目", understanding="t")
-        ctx.targeted = {
-            "status": "ok",
-            "blocks": [blk],
-            "meta": {"feast_name": "2020年夏季训练", "message_number": 1},
-        }
-        deps = SimpleNamespace(
-            llm=llm_ok,
-            prompts=SimpleNamespace(get=lambda k: SimpleNamespace(render=lambda **kw: "p")),
-            cfg={"step8_excerpt_max_tokens": 4096, "unverified_quote_mark": "〔未核实〕"},
-        )
-        ans = asyncio.run(targeted_summary(ctx, deps))
-        self.assertIn(ok_line, ans.text)
-        self.assertTrue(all(c.ok for c in ans.quote_checks))
-        llm_bad = StubLLM("「这是编造的纲目句」")
-        deps.llm = llm_bad
-        ans2 = asyncio.run(targeted_summary(ctx, deps))
-        self.assertIn("〔未核实〕", ans2.text)
-
 
 if __name__ == "__main__":
     unittest.main()
