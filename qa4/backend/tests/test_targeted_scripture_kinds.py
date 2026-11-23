@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """targeted.scripture：whole_book / chapter_range / 截断 / not_found（离线 bible_data）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import asyncio
 import unittest
@@ -22,10 +30,8 @@ from scripture.normalize import (
 
 quiet("qa4.retrieval")
 
-
 def _run(refs):
     return asyncio.run(TargetedFetcher(None, bible=bible()).scripture(refs))
-
 
 @unittest.skipUnless(BIBLE_DIR.is_dir(), "bible_data 未就绪")
 class TestTargetedScriptureKinds(unittest.TestCase):
@@ -143,7 +149,6 @@ class TestTargetedScriptureKinds(unittest.TestCase):
         self.assertIsNone(map_note_key("（恢复本圣经，创一至三章，注1）", bible=bible()))
         # 既有节引用仍可用
         self.assertEqual(map_note_key("（恢复本圣经，可十四24，注1）"), (41, 14, 24, 14, 24, 1))
-
 
 if __name__ == "__main__":
     unittest.main()

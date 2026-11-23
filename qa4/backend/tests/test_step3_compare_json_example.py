@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """step3 草稿 JSON 须含比较示例，且 compare_objects 合格。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import re
@@ -11,9 +19,7 @@ from types import SimpleNamespace
 from prompts.loader import PromptRegistry
 from pipeline.step03_plan import postprocess
 
-
 _JSON_OBJ_RE = re.compile(r"\{\{[^{}]*(?:\{\{[^{}]*\}\}[^{}]*)*\}\}", re.DOTALL)
-
 
 def _extract_plans(text: str) -> list[dict]:
     out: list[dict] = []
@@ -29,7 +35,6 @@ def _extract_plans(text: str) -> list[dict]:
         if isinstance(obj, dict) and "main_type" in obj:
             out.append(obj)
     return out
-
 
 class TestStep3CompareJsonExample(unittest.TestCase):
     def test_compare_example_present_and_ok(self):
@@ -51,7 +56,6 @@ class TestStep3CompareJsonExample(unittest.TestCase):
             self.assertFalse(plan.degraded)
             self.assertEqual(plan.main_type, "比较")
             self.assertEqual(len(plan.subquestions[0].compare_objects), 2)
-
 
 if __name__ == "__main__":
     unittest.main()

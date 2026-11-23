@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """阶段 2：反找经文（假 Neo4j / 假 3a / 假检索）与嵌入、重排客户端（不联网）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import asyncio
 import math
@@ -17,14 +25,12 @@ from scripture.reverse import ReverseFinder
 
 quiet("qa4.rerank", "qa4.embed", "qa4.retrieval")
 
-
 class _Defs:
     def __init__(self, rows):
         self.rows = rows
 
     def content_3a(self, name):
         return self.rows.get(name, "")
-
 
 @unittest.skipUnless(BIBLE_DIR.is_dir(), "bible_data 未就绪")
 class TestReverse(unittest.TestCase):
@@ -48,7 +54,6 @@ class TestReverse(unittest.TestCase):
         self.assertEqual(out["hits"][0]["sources"], ["bible_vector"])
         self.assertEqual(out["hits"][0]["label"], "约3:16")
 
-
 class _Resp:
     def __init__(self, status, data):
         self.status_code = status
@@ -56,7 +61,6 @@ class _Resp:
 
     def json(self):
         return self._data
-
 
 class _Http:
     def __init__(self, resp):
@@ -66,7 +70,6 @@ class _Http:
     async def post(self, url, json=None, headers=None):
         self.posts.append((url, json, headers))
         return self.resp
-
 
 class TestClients(unittest.TestCase):
     def test_fake_embedding_deterministic_unit_1024(self):
@@ -106,7 +109,6 @@ class TestClients(unittest.TestCase):
         a = asyncio.run(r.rerank("神的爱", ["别的", "神的爱在此", "爱"], 3))
         self.assertEqual(a, asyncio.run(r.rerank("神的爱", ["别的", "神的爱在此", "爱"], 3)))
         self.assertEqual(a[0][0], 1)
-
 
 if __name__ == "__main__":
     unittest.main()

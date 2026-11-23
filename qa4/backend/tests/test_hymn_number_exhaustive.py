@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """诗歌首数中文数字穷举：1..1005 多种写法只测号码读对（不测存在性、不依赖 ES）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import unittest
 
@@ -16,7 +24,6 @@ from hymn.numbers import (
 )
 from hymn.parse import parse_hymn_refs
 
-
 class _DummyCatalog(HymnCatalog):
     """存在性全真，只测号码。"""
 
@@ -30,7 +37,6 @@ class _DummyCatalog(HymnCatalog):
 
     def exists(self, series: str, number: int) -> bool:
         return True
-
 
 def _forms_for(n: int) -> list[str]:
     forms = [str(n), to_fullwidth_digits(str(n)), int_to_cn_standard(n), int_to_cn_digit_reading(n)]
@@ -47,7 +53,6 @@ def _forms_for(n: int) -> list[str]:
             seen.add(f)
             out.append(f)
     return out
-
 
 class TestHymnNumberExhaustive(unittest.TestCase):
     @classmethod
@@ -81,7 +86,6 @@ class TestHymnNumberExhaustive(unittest.TestCase):
         self.assertEqual(parse_hymn_number("一千零五十"), 1050)
         self.assertEqual(parse_hymn_number("一千五"), 1500)
         self.assertEqual(parse_hymn_number("一〇〇五"), 1005)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """第13批：题型名接通——coerce 原样保留、话语检索≡核实说法、记录不改写成默认。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import os
 import tempfile
@@ -25,7 +33,6 @@ from pipeline.schemas import (
     is_verify_like,
 )
 
-
 _KEEP_AS_IS = [
     "真理",
     "定义",
@@ -43,7 +50,6 @@ _KEEP_AS_IS = [
     "核实说法",
     "默认",
 ]
-
 
 class TestCoerceAndAlias(unittest.TestCase):
     def test_coerce_keeps_known_names(self):
@@ -89,7 +95,6 @@ class TestCoerceAndAlias(unittest.TestCase):
         # 核实说法未在 caps 表 → 回落默认；话语检索同
         self.assertEqual(caps_for("话语检索"), v)
         self.assertEqual(v, d)
-
 
 class TestVerifyLikeJudge(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -145,7 +150,6 @@ class TestVerifyLikeJudge(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(v2.overall, "够", qt)
             self.assertIn("近似", v2.note)
-
 
 class TestSkipStep5AndTrace(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -221,7 +225,6 @@ class TestSkipStep5AndTrace(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done.get("main_type"), "列举")
         rec = self.deps.traces.get(done["request_id"])
         self.assertEqual(rec.get("main_type"), "列举")
-
 
 if __name__ == "__main__":
     unittest.main()

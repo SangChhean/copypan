@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """阶段 2/3 补丁三：断档工具、〇 预处理、辩理 live、过滤与软优先（假 ES/Neo4j）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import asyncio
 import json
@@ -25,7 +33,6 @@ from scripture.normalize import parse_refs, preprocess_ref_text
 from tools.check_text_life_gaps import analyze_index
 
 quiet("qa4")
-
 
 class TestGapTool(unittest.TestCase):
     def test_analyze_gaps_merge_and_absent(self):
@@ -60,7 +67,6 @@ class TestGapTool(unittest.TestCase):
             ids = chunk_ids_for_message(paths, message_key="life_49-1")
             self.assertEqual(ids, {"life_49-1-2", "life_49-1-5"})
 
-
 class TestShiLingPreprocess(unittest.TestCase):
     def test_preprocess_only_shi_ling_digit(self):
         self.assertEqual(preprocess_ref_text("诗十〇二14"), "诗一〇二14")
@@ -79,13 +85,11 @@ class TestShiLingPreprocess(unittest.TestCase):
         self.assertTrue(parse_refs("诗一〇二14", bible=bible()))
         self.assertTrue(parse_refs("诗二十三1", bible=bible()))
 
-
 class TestTextLifeUnknownTotal(unittest.TestCase):
     def test_gaps_unknown_not_incomplete(self):
         info = analyze_orders([2, 5, 6, 7], expected_total=None, orders_base=0, hits_total=4, fetched=4, has_total_field=False)
         self.assertEqual(info["status"], UNKNOWN_TOTAL)
         self.assertFalse(info["possibly_incomplete"])
-
 
 class TestDevineProvider(unittest.TestCase):
     def test_dedupe_and_cap_fake_items(self):
@@ -116,7 +120,6 @@ class TestDevineProvider(unittest.TestCase):
         k2, _ = _devine_content_key('  {"title":"A","description":"","outline":"x"}  ')
         self.assertEqual(k1, k2)
 
-
 class TestAuthorYearSoft(unittest.TestCase):
     def _svc(self, docs):
         es = FakeSearchES(docs)
@@ -144,7 +147,6 @@ class TestAuthorYearSoft(unittest.TestCase):
         r = asyncio.run(svc.retrieve(SubQuestionSpec(query="q", author="倪柝声", year_range=(1985, 1990))))
         self.assertEqual(r.none_flag, "职事信息里没有")
         self.assertEqual(es.bodies, [])
-
 
 if __name__ == "__main__":
     unittest.main()

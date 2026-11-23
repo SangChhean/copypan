@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """step3 草稿：紧凑节期清单 + system cacheable 拆分（新增测试）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import os
 import unittest
@@ -14,7 +22,6 @@ from pipeline.step03_plan import (
     split_step3_system_user,
     _run_llm,
 )
-
 
 def _fake_feasts_259() -> list[dict]:
     """259 场：多年份 × 若干月份码，名称带年份前缀。"""
@@ -37,7 +44,6 @@ def _fake_feasts_259() -> list[dict]:
             out.append({"year": year, "month_code": mc, "name": name})
         year += 1
     return out
-
 
 class TestFeastListCompact(unittest.TestCase):
     def test_compact_under_1500_tokens_with_259(self):
@@ -68,7 +74,6 @@ class TestFeastListCompact(unittest.TestCase):
         j = rendered.index("scope 可选值", i)
         block = rendered[i:j]
         self.assertLessEqual(len(block) * 1.2, 1500)
-
 
 class TestStep3SystemCacheSplit(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
@@ -136,7 +141,6 @@ class TestStep3SystemCacheSplit(unittest.IsolatedAsyncioTestCase):
         self.assertIn("rule_hits", user.lower() or "rule_hits")
         # 可变：rule_hits JSON 与问题在 user；固定规则不在 user 前半重复整段清单标题亦可
         self.assertNotIn("你是问答系统的「理解与计划」步骤", user)
-
 
 if __name__ == "__main__":
     unittest.main()

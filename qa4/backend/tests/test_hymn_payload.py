@@ -1,12 +1,19 @@
+
 # -*- coding: utf-8 -*-
 """hymn_data 载荷：大本 / 补充本 / 说明附带。"""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
 import unittest
 
 from hymn.payload import build_hymn_data
-
 
 class TestHymnPayload(unittest.TestCase):
     def test_big_from_block(self):
@@ -59,7 +66,6 @@ class TestHymnPayload(unittest.TestCase):
     def test_empty_blocks_returns_none(self):
         self.assertIsNone(build_hymn_data({"blocks": [], "meta": {"notes": ["无此首"]}}))
         self.assertIsNone(build_hymn_data(None))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,4 @@
+
 # -*- coding: utf-8 -*-
 """经文数字穷举：诗篇章 1..150、诗 119 节 1..176。
 
@@ -6,6 +7,13 @@
 """
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import unittest
@@ -22,7 +30,6 @@ OUT_DIR = Path(r"G:\PanAI4.0专用\logs\formats")
 # 来自 scripture_format_cases_v2.csv 中「阿拉伯章+节」实际出现的分隔符（: 53、： 2、. 1）
 ARABIC_CHAPTER_VERSE_SEPS = (":", "：", ".")
 
-
 def _chapter_forms(n: int) -> list[tuple[str, str]]:
     """(form_kind, 完整输入「诗…1」)。"""
     items: list[tuple[str, str]] = [
@@ -38,7 +45,6 @@ def _chapter_forms(n: int) -> list[tuple[str, str]]:
             out.append((kind, text))
     return out
 
-
 def _expect_verse(refs, book: str, chapter: int, verse: int) -> bool:
     return (
         len(refs) == 1
@@ -48,13 +54,11 @@ def _expect_verse(refs, book: str, chapter: int, verse: int) -> bool:
         and refs[0].v_end == verse
     )
 
-
 def _write_fails(name: str, bad: list[dict]) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / name
     path.write_text(json.dumps({"n_fail": len(bad), "fails": bad}, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
-
 
 @unittest.skipUnless(BIBLE_DIR.is_dir(), "bible_data 未就绪")
 class TestScriptureNumberExhaustive(unittest.TestCase):
@@ -119,7 +123,6 @@ class TestScriptureNumberExhaustive(unittest.TestCase):
 
         refs151 = parse_refs("诗151", bible=b, validate=True)
         self.assertEqual(refs151, [])
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

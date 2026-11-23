@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """歌词查找单元测试：合成小语料，不含真实歌词原文。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import unittest
 
@@ -11,7 +19,6 @@ from hymn.lyrics import (
     lyric_intent,
     normalize_lyric_text,
 )
-
 
 def _synth_rows():
     """假诗歌：系列/号码/诗名/正文结构与真实块一致，文字为测试专用。"""
@@ -80,7 +87,6 @@ def _synth_rows():
             "text": "诗歌附1测试附篇之名\n一　附篇独有的一句金色麦田随风摇摆。",
         },
     ]
-
 
 class TestHymnLyrics(unittest.TestCase):
     @classmethod
@@ -195,7 +201,6 @@ class TestHymnLyrics(unittest.TestCase):
         self.assertFalse(_t3_query_ok(q, "sup", 10, self.index))
         # 独有跨句应可用
         self.assertTrue(_t3_query_ok("安静草地赞美歌声", "big", 1, self.index))
-
 
 if __name__ == "__main__":
     unittest.main()

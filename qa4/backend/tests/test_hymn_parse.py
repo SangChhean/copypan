@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """诗歌首数识别：规则 (c)(d)(e)(f)(g) 单元测试。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import unittest
 from pathlib import Path
@@ -10,7 +18,6 @@ from hymn.catalog import HymnCatalog
 from hymn.parse import format_hymn_refs, parse_hymn_refs
 
 JSON = Path(r"G:\PanAI4.0专用\索引数据\panai4_hymns\02_清洗JSON\chunks_hymns.json")
-
 
 @unittest.skipUnless(JSON.is_file(), "hymns 清洗 JSON 未就绪")
 class TestHymnParseRules(unittest.TestCase):
@@ -87,7 +94,6 @@ class TestHymnParseRules(unittest.TestCase):
     def test_g_zero_and_missing_sup(self):
         self.assertEqual(self._fmt("诗歌0"), "无此首 大本 0")
         self.assertEqual(self._fmt("补充本50"), "无此首 补充本 50")
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """step4 共用词回填：示例 6、离婚擘饼拆分、每子问题/整题去重上限。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import re
@@ -13,7 +21,6 @@ from pipeline.step04_layer1 import assign_to_subquestions, postprocess_words
 from prompts.loader import PromptRegistry
 
 _JSON_OBJ_RE = re.compile(r"\{\{[^{}]*(?:\{\{[^{}]*\}\}[^{}]*)*\}\}", re.DOTALL)
-
 
 def _example6_obj(text: str) -> dict:
     for m in _JSON_OBJ_RE.finditer(text):
@@ -35,7 +42,6 @@ def _example6_obj(text: str) -> dict:
                 return obj
     raise AssertionError("step4 示例 6 JSON 未找到")
 
-
 class TestStep4Example6Assign(unittest.TestCase):
     def test_example6_assign_matches_program(self):
         tpl = PromptRegistry(channel="draft").get("step4")
@@ -56,7 +62,6 @@ class TestStep4Example6Assign(unittest.TestCase):
         )
         per = assign_to_subquestions(kept, plan, caps_cfg=caps_cfg(), whole=8)
         self.assertEqual(per, [["生机的救恩", "素质"], ["生机的救恩", "经历"]])
-
 
 class TestStep4SharedWordBackfill(unittest.TestCase):
     def test_divorce_bread_shared_to_all_nonsynth(self):
@@ -101,7 +106,6 @@ class TestStep4SharedWordBackfill(unittest.TestCase):
         self.assertEqual(per[0], ["甲词", "乙词", "丙词"])
         self.assertEqual(per[1], ["甲词", "乙词", "丙词"])
         self.assertNotIn("壬词", unique)
-
 
 if __name__ == "__main__":
     unittest.main()

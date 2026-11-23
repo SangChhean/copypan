@@ -1,13 +1,20 @@
+
 # -*- coding: utf-8 -*-
 """书目英译三路径：source_en / 规则 / 保留中文。"""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
 import unittest
 from unittest import mock
 
 from core import translate as tr
-
 
 class TestTranslateSourcesEn(unittest.TestCase):
     def test_uses_source_en_strip_parens_and_trailing(self):
@@ -117,7 +124,6 @@ class TestTranslateSourcesEn(unittest.TestCase):
         )
         self.assertEqual(path, "zh")
         self.assertEqual(line, "[2] 圣经真理题库，空出处系列 某一篇")
-
 
 if __name__ == "__main__":
     unittest.main()

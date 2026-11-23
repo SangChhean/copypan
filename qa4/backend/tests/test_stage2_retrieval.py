@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """阶段 2：RRF、查询体硬过滤、软优先、去重、放宽重试、冲突标志、精排降级（离线）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import asyncio
 import unittest
@@ -21,12 +29,10 @@ from retrieval.types import SubQuestionSpec
 
 quiet("qa4.retrieval", "qa4.rerank", "qa4.embed")
 
-
 def _doc(lg, i, **kw):
     d = {"_id": f"{lg}-{i}", "chunk_id": f"{lg}-{i}", "text": f"占位文字 {lg} {i}", "book_title": f"书{lg}", "message_number": i}
     d.update(kw)
     return d
-
 
 def _yt():
     return YearTable(
@@ -37,7 +43,6 @@ def _yt():
         ],
         no_year_titles={"文集信函与拾遗第一册"},
     )
-
 
 class TestRRF(unittest.TestCase):
     def test_hand_computed(self):
@@ -51,7 +56,6 @@ class TestRRF(unittest.TestCase):
     def test_k_from_config_changes_scores(self):
         A = {"_logical": "x", "_id": "A"}
         self.assertAlmostEqual(rrf([[A]], k=10)[0]["_rrf"], 1 / 11)
-
 
 class TestQueryBodies(unittest.TestCase):
     def test_bm25_terms_and_phrase_boost(self):
@@ -72,7 +76,6 @@ class TestQueryBodies(unittest.TestCase):
         self.assertEqual(build_knn_body("outline_12490", [0.0], k=1, num_candidates=1)["knn"]["field"], "embedding")
         # 无向量字段 / 未知逻辑名 → None（pano_catalog 已自配置移除）
         self.assertIsNone(build_knn_body("no_such_novec", [0.0], k=1, num_candidates=1))
-
 
 class TestScope(unittest.TestCase):
     def test_default_excludes_bible_hymns_pano(self):
@@ -105,13 +108,11 @@ class TestScope(unittest.TestCase):
         )
         self.assertEqual(decide_scope(SubQuestionSpec(query="q", year_range=(2010, 2011)), year_table=_yt()).none_flag, NONE_FLAG)
 
-
 def _service(docs_by_lg, *, rerank_fail=False):
     es = FakeSearchES(docs_by_lg)
     rr = FakeRerankClient(fail=rerank_fail)
     svc = RetrievalService(es, FakeEmbeddingClient(), rr, year_table=_yt())
     return svc, es, rr
-
 
 class TestService(unittest.TestCase):
     def test_soft_priority_first_then_fill(self):
@@ -179,7 +180,6 @@ class TestService(unittest.TestCase):
         self.assertEqual(res.coverage["routes"]["main"]["outline_12490.bm25"], 3)
         self.assertEqual(res.coverage["kept"], 3)
 
-
 class TestDedupe(unittest.TestCase):
     def test_map_note_key(self):
         self.assertEqual(map_note_key("（恢复本圣经，可十四24，注1）"), (41, 14, 24, 14, 24, 1))
@@ -198,7 +198,6 @@ class TestDedupe(unittest.TestCase):
         ids = [d["_id"] for d in kept]
         self.assertEqual(ids, ["m1", "m3", "h1", "h3", "l0", "l1", "l2"])
         self.assertEqual(st, {"map_note_dup": 1, "hymn_dup": 1, "message_cap": 2})
-
 
 if __name__ == "__main__":
     unittest.main()

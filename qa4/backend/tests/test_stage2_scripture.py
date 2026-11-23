@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """阶段 2：取经文、经节规范化、诗篇开关、3a 读经行现状（离线）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import hashlib
 import unittest
@@ -22,7 +30,6 @@ from scripture.normalize import (
 )
 
 HAS_BIBLE = BIBLE_DIR.is_dir()
-
 
 @unittest.skipUnless(HAS_BIBLE, "qa4/data/bible_data 未就绪")
 class TestBibleText(unittest.TestCase):
@@ -59,7 +66,6 @@ class TestBibleText(unittest.TestCase):
 
     def test_footnotes_present(self):
         self.assertGreater(len(bible().footnotes(43, 3, 16)), 0)
-
 
 @unittest.skipUnless(HAS_BIBLE, "qa4/data/bible_data 未就绪")
 class TestNormalize(unittest.TestCase):
@@ -122,7 +128,6 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(kinds.count(KIND_VERSE), 1)
         self.assertTrue(all(ref_in_bible(r, bible()) for r in refs))
 
-
 @unittest.skipUnless(HAS_BIBLE, "qa4/data/bible_data 未就绪")
 class TestReadingLineFixtures(unittest.TestCase):
     """断言现状：normalize v2 后零出处 1 行；疑似遗漏 22 行（见 scripture_normalize_v2_notes.md）。"""
@@ -144,7 +149,6 @@ class TestReadingLineFixtures(unittest.TestCase):
     def test_reading_line_prefix(self):
         self.assertEqual(reading_line_of("读经：约三16\n壹　…"), "约三16")
         self.assertIsNone(reading_line_of("壹　没有读经行"))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """prompt_trial 过滤 / 上文 / force-split / 价格表 / JSONL 结构（不读 holdout，不联网）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import csv
 import json
@@ -17,7 +25,6 @@ _OUT = Path(r"G:\PanAI4.0专用\logs\prompt_trial")
 _REAL_PRICES = Path(__file__).resolve().parents[1] / "config" / "prices.json"
 
 _PRICE_KEYS = ("input", "output", "cache_write_5m", "cache_read")
-
 
 def _write_prices(path: Path, *, status: str, fill: dict[str, dict] | None = None, null_all: bool = False) -> None:
     models = {
@@ -46,7 +53,6 @@ def _write_prices(path: Path, *, status: str, fill: dict[str, dict] | None = Non
         json.dumps({"status": status, "unit": "USD_per_million_tokens", "models": models}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-
 
 class TestPromptTrialHelpers(unittest.TestCase):
     def setUp(self):
@@ -646,7 +652,6 @@ class TestPromptTrialHelpers(unittest.TestCase):
             self.assertEqual(rec.get("retrieval_mode"), "fake")
             summary = json.loads(next(out_dir.glob("summary_*.json")).read_text(encoding="utf-8"))
             self.assertEqual(summary.get("retrieval_mode"), "fake")
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """QA4_DEV_AUTOLOGIN：仅本机回环免登录。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import tempfile
 import unittest
@@ -16,7 +24,6 @@ from core.es_client import FakeEsClient
 from core.neo4j_client import FakeNeo4jClient
 from core.redis_store import MemoryStore
 from main import create_app
-
 
 def _settings(
     data: Path,
@@ -54,7 +61,6 @@ def _settings(
         dev_autologin=dev_autologin,
         bind_host=bind_host,
     )
-
 
 class TestDevAutologin(unittest.TestCase):
     def setUp(self):
@@ -156,7 +162,6 @@ class TestDevAutologin(unittest.TestCase):
             self._app(dev_autologin=True, bind_host="127.0.0.1")
         blob = "\n".join(cm.output)
         self.assertIn("本机免登录已开启", blob)
-
 
 if __name__ == "__main__":
     unittest.main()

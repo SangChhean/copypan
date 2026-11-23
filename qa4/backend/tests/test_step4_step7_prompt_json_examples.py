@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """从 step4/step7 草稿提示词提取 JSON 示例，送进真实解析。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import re
@@ -13,9 +21,7 @@ from pipeline.schemas import Passage
 from pipeline.step04_layer1 import postprocess_words
 from pipeline.step07_judge import apply_rules
 
-
 _JSON_OBJ_RE = re.compile(r"\{\{[^{}]*(?:\{\{[^{}]*\}\}[^{}]*)*\}\}", re.DOTALL)
-
 
 def _extract_objs(text: str) -> list[dict]:
     out: list[dict] = []
@@ -29,7 +35,6 @@ def _extract_objs(text: str) -> list[dict]:
             out.append(obj)
     return out
 
-
 def _flatten_step4_words(obj: dict) -> list[str]:
     if isinstance(obj.get("words"), list):
         return [str(x) for x in obj["words"]]
@@ -38,7 +43,6 @@ def _flatten_step4_words(obj: dict) -> list[str]:
         if isinstance(s, dict) and isinstance(s.get("words"), list):
             flat.extend(str(x) for x in s["words"])
     return flat
-
 
 class TestStep4PromptJsonExamples(unittest.TestCase):
     @classmethod
@@ -73,7 +77,6 @@ class TestStep4PromptJsonExamples(unittest.TestCase):
                     if w not in uniq:
                         uniq.append(w)
                 self.assertEqual(kept, uniq)
-
 
 class TestStep7PromptJsonExamples(unittest.TestCase):
     @classmethod
@@ -120,7 +123,6 @@ class TestStep7PromptJsonExamples(unittest.TestCase):
                 v = apply_rules(qtype, obj, passages)
                 self.assertIn(v.overall, {"够", "部分够", "不够"})
                 self.assertTrue(v.keep)
-
 
 if __name__ == "__main__":
     unittest.main()

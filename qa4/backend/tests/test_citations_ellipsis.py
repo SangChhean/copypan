@@ -1,13 +1,20 @@
+
 # -*- coding: utf-8 -*-
 """「……」引文核对：同段顺序通过；跨段或颠倒不通过。"""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
 import unittest
 
 from pipeline.citations import verify_quotes
 from pipeline.schemas import Passage
-
 
 class TestCitationsEllipsis(unittest.TestCase):
     def test_same_passage_order_ok(self):
@@ -49,7 +56,6 @@ class TestCitationsEllipsis(unittest.TestCase):
         by_q = {c.quote: c for c in checks}
         self.assertTrue(by_q["正文里的原话在这里"].ok)
         self.assertFalse(by_q["不存在的字"].ok)
-
 
 if __name__ == "__main__":
     unittest.main()

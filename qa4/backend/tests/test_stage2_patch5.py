@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """补丁五：iter_json_rows 健壮性；检查 8 ids 精确取数。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import tempfile
@@ -11,7 +19,6 @@ from types import SimpleNamespace
 
 from tools.check_source_vs_es import iter_json_rows
 from tools.stage2_live_patch3 import check_text_source_vs_es, es_existing_chunk_ids
-
 
 class TestIterJsonRows(unittest.TestCase):
     def test_json_array(self):
@@ -53,7 +60,6 @@ class TestIterJsonRows(unittest.TestCase):
         self.assertEqual(len(bad), 1)
         self.assertEqual(bad[0]["line"], 2)
 
-
 class _FakeEs:
     """假 ES：仅支持 ids 查询；docs 用 _id=chunk_id。"""
 
@@ -68,7 +74,6 @@ class _FakeEs:
             if i in self.docs:
                 hits.append({"_id": i, "_source": {"chunk_id": i, **self.docs[i]}})
         return {"hits": {"hits": hits}}
-
 
 class TestCheck8IdsExact(unittest.TestCase):
     def test_es_existing_across_book_titles(self):
@@ -231,7 +236,6 @@ class TestCheck8IdsExact(unittest.TestCase):
         self.assertTrue(out["samples"]["report:text_life"]["equal"])
         self.assertFalse(out["samples"]["report:text_cwwl"]["equal"])
         self.assertEqual(out["samples"]["topmiss:text_cwwl:cwwl_x"]["missing_chunk_ids"], ["a", "b", "c"])
-
 
 if __name__ == "__main__":
     unittest.main()

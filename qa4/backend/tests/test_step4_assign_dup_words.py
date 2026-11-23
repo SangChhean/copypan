@@ -1,14 +1,21 @@
+
 # -*- coding: utf-8 -*-
 """重复词：pipeline 在 assign 前经 postprocess_words 去重；sq2 不含「离婚」时不得拿到。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import unittest
 
 from pipeline.caps import caps_cfg
 from pipeline.schemas import Plan, SubQuestion
 from pipeline.step04_layer1 import assign_to_subquestions, postprocess_words
-
 
 class TestStep4AssignDupWords(unittest.TestCase):
     def test_dup_离婚_after_postprocess_skips_sq_without_word(self):
@@ -33,7 +40,6 @@ class TestStep4AssignDupWords(unittest.TestCase):
         self.assertNotIn("离婚", per[2])
         unique = {w for bucket in per for w in bucket}
         self.assertLessEqual(len(unique), 8)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """补丁六：resume 不复用 failed/skipped；检查 8 报告模式不假 PASS。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import tempfile
@@ -13,7 +21,6 @@ from tools.check_source_vs_es import _index_done, collect_resume_indices
 from tools.stage2_live_patch3 import CHECK8_REQUIRED_INDICES, check_text_source_vs_es
 from tools.verify_stage2_live import _item_state
 
-
 def _ok(n: int = 10) -> dict:
     return {
         "source_n": n,
@@ -23,7 +30,6 @@ def _ok(n: int = 10) -> dict:
         "volumes_top_missing": [],
         "pass": True,
     }
-
 
 class TestResumeIndexDone(unittest.TestCase):
     def test_resume_reuses_only_success(self):
@@ -46,7 +52,6 @@ class TestResumeIndexDone(unittest.TestCase):
         # 另两个视为未完成 → 续跑时会重新比对
         need_rerun = [k for k in ("text_life", "text_cwwl", "text_cwwn") if k not in reused]
         self.assertEqual(set(need_rerun), {"text_cwwl", "text_cwwn"})
-
 
 class TestCheck8ReportNoFalsePass(unittest.TestCase):
     def _run(self, indices: dict, *, top3=None) -> dict:
@@ -135,7 +140,6 @@ class TestCheck8ReportNoFalsePass(unittest.TestCase):
             out["samples"]["report:text_cwwl"]["missing_chunk_ids"][:3],
             ["m1", "m2", "m3"],
         )
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """verse_data 载荷：约三16 / 范围 / 整章。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import unittest
 from pathlib import Path
@@ -11,7 +19,6 @@ from scripture.normalize import KIND_CHAPTER, KIND_VERSE, Ref, parse_refs
 from scripture.verse_payload import build_verse_data
 
 _BIBLE = Path(__file__).resolve().parents[2] / "data" / "bible_data"
-
 
 @unittest.skipUnless(_BIBLE.is_dir() and (_BIBLE / "43_john.json").is_file(), "需要 qa4/data/bible_data")
 class TestVersePayload(unittest.TestCase):
@@ -64,7 +71,6 @@ class TestVersePayload(unittest.TestCase):
         self.assertEqual(data.get("query_type"), "chapter")
         self.assertGreater(len(data["verses"]), 10)
         self.assertTrue(all(v.get("book") == 43 for v in data["verses"]))
-
 
 if __name__ == "__main__":
     unittest.main()

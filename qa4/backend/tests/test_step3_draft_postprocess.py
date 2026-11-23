@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """step3 草稿：后处理对抗用例（降级不崩溃）。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import unittest
@@ -11,14 +19,12 @@ from core.llm_client import parse_json_loose
 from pipeline.schemas import QType
 from pipeline.step03_plan import fallback_plan, postprocess
 
-
 class _Deps:
     def __init__(self):
         self.cfg = {"max_subquestions": 4}
         self.life_books = [{"book_title": "罗马书生命读经"}]
         self.feasts = [{"year": 2020, "month_code": "07", "name": "夏训"}]
         self.bible = None
-
 
 class TestStep3Adversarial(unittest.TestCase):
     @classmethod
@@ -60,7 +66,6 @@ class TestStep3Adversarial(unittest.TestCase):
         plan = fallback_plan("q", "Boom")
         self.assertTrue(plan.degraded)
         self.assertEqual(plan.main_type, QType.默认.value)
-
 
 if __name__ == "__main__":
     unittest.main()

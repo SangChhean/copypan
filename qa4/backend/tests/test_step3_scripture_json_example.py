@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """step3 取经文 JSON 示例经真实 postprocess，locator.scripture 合规。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import re
@@ -16,14 +24,12 @@ from scripture.normalize import parse_refs
 _JSON_OBJ_RE = re.compile(r"\{\{[^{}]*(?:\{\{[^{}]*\}\}[^{}]*)*\}\}", re.DOTALL)
 _BIBLE = Path(__file__).resolve().parents[2] / "data" / "bible_data"
 
-
 class _Deps:
     def __init__(self, bible):
         self.cfg = {"max_subquestions": 4}
         self.life_books = []
         self.feasts = []
         self.bible = bible
-
 
 class TestStep3ScriptureJsonExample(unittest.TestCase):
     @classmethod
@@ -63,7 +69,6 @@ class TestStep3ScriptureJsonExample(unittest.TestCase):
                 self.assertTrue(refs, msg=f"scripture={sc!r}")
                 # 规范化短标签形如 林前15:45
                 self.assertRegex(sc, r"^[\u4e00-\u9fff]{1,4}\d+:\d+")
-
 
 if __name__ == "__main__":
     unittest.main()

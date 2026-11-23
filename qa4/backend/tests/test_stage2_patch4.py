@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """补丁四：preprocess 制表符/全角冒号；源比对工具离线单元。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import tempfile
@@ -10,7 +18,6 @@ from pathlib import Path
 
 from scripture.normalize import parse_refs, preprocess_ref_text
 from tests._helpers import bible
-
 
 class TestPreprocessTabColon(unittest.TestCase):
     def test_tab_fullwidth_colon_to_vendor_form(self):
@@ -35,7 +42,6 @@ class TestPreprocessTabColon(unittest.TestCase):
         self.assertEqual(preprocess_ref_text("林前三10"), "林前三10")
         refs = parse_refs("腓一5", bible=bible(), validate=True)
         self.assertEqual(len(refs), 1)
-
 
 class TestAnalyzeSourceDupesOffline(unittest.TestCase):
     def test_volume_key_and_focus_cross(self):
@@ -78,7 +84,6 @@ class TestAnalyzeSourceDupesOffline(unittest.TestCase):
         self.assertEqual(volume_key("text_cwwl", rows[0]), "cwwl_1994-1997-2")
         self.assertEqual(text_hash("A A"), text_hash("AA"))
 
-
 class TestCheckSourceVsEsOffline(unittest.TestCase):
     def test_volume_of_and_dup_attribution(self):
         from tools.check_source_vs_es import text_hash, volume_of
@@ -96,7 +101,6 @@ class TestCheckSourceVsEsOffline(unittest.TestCase):
         uniq = sum(1 for i in missing if id_hash[i] not in present_hashes)
         self.assertEqual(dup, 1)
         self.assertEqual(uniq, 1)
-
 
 if __name__ == "__main__":
     unittest.main()

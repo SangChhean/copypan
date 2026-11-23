@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """从 step3_v0.1 提取 JSON 示例，走真实 postprocess。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import re
@@ -11,9 +19,7 @@ from types import SimpleNamespace
 from prompts.loader import PromptRegistry
 from pipeline.step03_plan import postprocess
 
-
 _JSON_OBJ_RE = re.compile(r"\{\{[^{}]*(?:\{\{[^{}]*\}\}[^{}]*)*\}\}", re.DOTALL)
-
 
 def _extract_json_examples(text: str) -> list[dict]:
     """把 {{ / }} 还原后解析对象；跳过过小的片段（如单字段示意）。"""
@@ -32,7 +38,6 @@ def _extract_json_examples(text: str) -> list[dict]:
             out.append(obj)
     return out
 
-
 class _Deps:
     def __init__(self):
         self.cfg = {"max_subquestions": 4}
@@ -48,7 +53,6 @@ class _Deps:
             {"year": 2021, "month_code": "02", "name": "2021年春季长老训练"},
         ]
         self.bible = None
-
 
 class TestStep3PromptJsonExamples(unittest.TestCase):
     @classmethod
@@ -84,7 +88,6 @@ class TestStep3PromptJsonExamples(unittest.TestCase):
                     self.assertTrue(ok)
                 if loc and loc.hymn_series:
                     self.assertIn(loc.hymn_series, {"big", "sup", "fu", "child"})
-
 
 if __name__ == "__main__":
     unittest.main()

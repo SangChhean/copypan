@@ -1,7 +1,15 @@
+
 # -*- coding: utf-8 -*-
 """补丁七：JSONL 不按 Unicode 行边界切开；--rerun 强制重算。"""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 import json
 import tempfile
@@ -9,7 +17,6 @@ import unittest
 from pathlib import Path
 
 from tools.check_source_vs_es import collect_resume_indices, iter_json_rows
-
 
 class TestJsonlUnicodeLineSep(unittest.TestCase):
     def test_keeps_record_with_unicode_separators(self):
@@ -45,7 +52,6 @@ class TestJsonlUnicodeLineSep(unittest.TestCase):
         self.assertEqual(len(bad), 1)
         self.assertEqual(bad[0]["line"], 2)
         self.assertTrue(str(p) == bad[0]["file"] or bad[0]["file"].endswith("a.jsonl"))
-
 
 class TestRerunFlag(unittest.TestCase):
     def test_rerun_excludes_from_resume(self):
@@ -87,7 +93,6 @@ class TestRerunFlag(unittest.TestCase):
         self.assertEqual(loaded["indices"]["text_life"]["source_n"], 10)
         self.assertEqual(loaded["indices"]["text_cwwl"]["source_n"], 178107)
 
-
 class TestRealCwwlExtraIdOffline(unittest.TestCase):
     """若本机有 import_src，确认修复后能读到 cwwl_1972-1-4#1-20。"""
 
@@ -107,7 +112,6 @@ class TestRealCwwlExtraIdOffline(unittest.TestCase):
         # U+2028 在 en 字段（非 text）；读整行后仍应保留
         self.assertIn("\u2028", found.get("en") or "")
         self.assertEqual(bad, [])
-
 
 if __name__ == "__main__":
     unittest.main()
