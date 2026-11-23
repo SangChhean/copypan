@@ -157,10 +157,15 @@ function _debugStreamEnabled() {
 }
 
 export async function streamAsk(question, history, onEvent) {
-  const hist = truncateHistory(history || [], 3).map((t) => ({
-    question: t.question,
-    answer: (t.answer || '').slice(0, 300),
-  }))
+  const hist = truncateHistory(history || [], 3).map((t) => {
+    const row = {
+      question: t.question,
+      answer: (t.answer || '').slice(0, 300),
+    }
+    if (t.main_type) row.main_type = t.main_type
+    if (t.plan_source) row.plan_source = t.plan_source
+    return row
+  })
   const r = await fetch('/api/qa/stream', {
     method: 'POST',
     headers: {

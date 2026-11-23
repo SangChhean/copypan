@@ -67,6 +67,12 @@ class FakeLLM:
         return self.scripts.get(step) or self.default_script
 
     def _emit(self, record: dict[str, Any]) -> None:
+        try:
+            from core.debug_trace import on_llm_usage
+
+            on_llm_usage(record)
+        except Exception:
+            pass
         if self.usage_sink:
             self.usage_sink(record)
 
@@ -381,15 +387,39 @@ class PipelineFakeLLM:
         self.calls.clear()
 
     def _result(self, role: str, step: str, text: str, t0: float, ttft: Optional[float] = None) -> LLMResult:
+        elapsed = round(time.perf_counter() - t0, 4)
+        usage = {"input_tokens": 10, "output_tokens": max(1, len(text) // 2), "model_mismatch": False}
+        model = self.model_for(role)
+        rec = {
+            "ts": time.time(),
+            "ok": True,
+            "step": step,
+            "role": role,
+            "request_model": model,
+            "response_model": model,
+            "usage": usage,
+            "elapsed_s": elapsed,
+        }
+        try:
+            from core.debug_trace import on_llm_usage
+
+            on_llm_usage(rec)
+        except Exception:
+            pass
+        if self.usage_sink:
+            try:
+                self.usage_sink(rec)
+            except Exception:
+                pass
         return LLMResult(
             text=text,
-            request_model=self.model_for(role),
-            response_model=self.model_for(role),
+            request_model=model,
+            response_model=model,
             id="fake-pipeline",
             stop_reason="end_turn",
-            usage={"input_tokens": 10, "output_tokens": max(1, len(text) // 2), "model_mismatch": False},
+            usage=usage,
             thinking_blocks=0,
-            elapsed_s=round(time.perf_counter() - t0, 4),
+            elapsed_s=elapsed,
             attempts=1,
             ttft_s=ttft,
             step=step,
@@ -415,6 +445,32 @@ class PipelineFakeLLM:
                 "subquestions": [{"text": q, "qtype": "诗歌"}],
                 "understanding": f"取诗歌第{hm.group(1)}首",
                 "locator": {"hymn_number": int(hm.group(1))},
+            }
+        # 话题注解兜底（规则未覆盖的口语）；【话题注解】标记或典型口语
+        if "【话题注解】" in q or (
+            "注解" in q
+            and any(x in q for x in ("这块", "资料", "了解一下", "怎么讲"))
+            and not _re.search(r"(?:约|太|可|路|约壹|罗|林前)\s*\d|[:：]\d|第\d+章", q)
+        ):
+            topic = "生命"
+            for pat in (
+                r"([\u4e00-\u9fff]{1,12})这块",
+                r"关于([\u4e00-\u9fff]{1,12})的注解",
+                r"([\u4e00-\u9fff]{1,12})在注解里",
+                r"【话题注解】([\u4e00-\u9fff]{1,12})",
+            ):
+                m_top = _re.search(pat, q)
+                if m_top:
+                    topic = (m_top.group(1) or topic).strip(" 的了") or topic
+                    break
+            return {
+                "main_type": "话题注解",
+                "complex": False,
+                "subquestions": [{"text": q, "qtype": "话题注解"}],
+                "understanding": f"问{topic}相关的注解内容",
+                "locator": {"note_topic": topic},
+                "source": "model",
+                "hymn_refs": [],
             }
         if "【拆】" in q:
             return {
@@ -545,8 +601,14 @@ class PipelineFakeLLM:
         self.calls.append({"op": "complete", "role": role, "step": step, "content": content, "system": system, "cache": cache})
         if step == "step2":
             text = self._step2(content)
-        elif step == "step8_summary":
-            text = "（归纳）占位摘要。"
+        elif step == "step8_excerpt":
+            found = _PASSAGE_RE.findall(content)
+            if found:
+                first = (found[0][1] or "").strip()
+                quote = first[:24] if len(first) > 24 else first
+                text = f"「{quote}」" if quote else ""
+            else:
+                text = ""
         else:
             data = await self._json_for(step, content, system)
             text = _json.dumps(data, ensure_ascii=False)
@@ -567,11 +629,53 @@ class PipelineFakeLLM:
         res = await self.complete(role, system, messages, step=step, max_tokens=max_tokens, cache=cache)
         return parse_json_loose(res.text), res
 
+    def _step8_excerpt_text(self, content: str) -> str:
+        found = _PASSAGE_RE.findall(content)
+        if found:
+            first = (found[0][1] or "").strip()
+            quote = first[:24] if len(first) > 24 else first
+            return f"「{quote}」" if quote else ""
+        return ""
+
+    def _step8_bible_ministry_text(self, content: str) -> str:
+        """经文相关职事信息：从 [n] 段抽「」；【错引】则造一段不在材料里的话。"""
+        found = _PASSAGE_RE.findall(content)
+        if "【错引】" in content:
+            quote = "这句话不在任何职事段落里"
+            n1 = int(found[0][0]) if found else 1
+        elif found:
+            first = found[0][1].strip()
+            # 跳过「[来源：…]」行，取下一段正文（findall 已是编号后第一行；来源头在同行时取后半）
+            body = first
+            if body.startswith("[来源："):
+                # 下一块：用全文再找编号后第二行
+                import re as _re2
+
+                m = _re2.search(rf"\[{found[0][0]}\][^\n]*\n(?:\[来源：[^\]]*\]\n)?([^\n]+)", content)
+                body = (m.group(1) if m else first).strip()
+            quote = body[2:18] if len(body) > 18 else body
+            n1 = int(found[0][0])
+        else:
+            return "没有找到与这节经文相关的职事信息。"
+        return (
+            f"## 占位经文职事要点\n\n"
+            f"【核心要点】「{quote}」{n1}\n\n"
+            f"**展开**\n"
+            f"「{quote}」{n1}\n\n"
+            f"【引用书目】\n"
+            f"{n1} 示例文集占位书目"
+        )
+
     async def stream(self, role, system, messages, *, step, max_tokens=None, cache=None):
         t0 = time.perf_counter()
         content = _content_of(system, messages)
         self.calls.append({"op": "stream", "role": role, "step": step, "content": content})
-        text = self._step8_text(content)
+        if step == "step8_excerpt":
+            text = self._step8_excerpt_text(content)
+        elif step == "step8_bible_ministry":
+            text = self._step8_bible_ministry_text(content)
+        else:
+            text = self._step8_text(content)
         # 约 60 块：按 5 字切（300 字 → 60 块）
         chunk_size = 5
         chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)] or [""]

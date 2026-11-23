@@ -87,26 +87,51 @@ async def tts_minimax(req: TTSRequest, username: str = Depends(require_user)):
         "audio_setting": {"sample_rate": 32000, "bitrate": 128000, "format": "mp3"},
     }
 
+    # 先拿到完整响应再流式写出，以便把 base_resp 写进 HTTP 错误（勿在 generator 内 raise）
+    url = f"https://api-uw.minimax.io/v1/t2a_v2?GroupId={group_id}"
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+        )
+    if resp.status_code != 200:
+        logger.error(
+            "MiniMax TTS HTTP %s chars=%s body=%s",
+            resp.status_code,
+            len(clean_text),
+            (resp.text or "")[:300],
+        )
+        raise HTTPException(
+            status_code=500,
+            detail={"message": f"MiniMax TTS 失败：{resp.text[:200]}"},
+        )
+    try:
+        data = resp.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    base = data.get("base_resp") if isinstance(data.get("base_resp"), dict) else {}
+    sc = base.get("status_code")
+    sm = base.get("status_msg")
+    hex_audio = (data.get("data") or {}).get("audio", "") if isinstance(data.get("data"), dict) else ""
+    if not hex_audio:
+        logger.error(
+            "MiniMax TTS 无音频 chars=%s base_resp.status_code=%s status_msg=%s",
+            len(clean_text),
+            sc,
+            sm,
+        )
+        msg = "MiniMax 响应无音频数据"
+        if sc is not None or sm:
+            msg = f"{msg}（status_code={sc}, status_msg={sm}）"
+        raise HTTPException(status_code=500, detail={"message": msg})
+    audio_bytes = bytes.fromhex(hex_audio)
+
     async def audio_stream():
-        url = f"https://api-uw.minimax.io/v1/t2a_v2?GroupId={group_id}"
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json=payload,
-            )
-            if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=500,
-                    detail={"message": f"MiniMax TTS 失败：{resp.text[:200]}"},
-                )
-            data = resp.json()
-            hex_audio = data.get("data", {}).get("audio", "")
-            if not hex_audio:
-                raise HTTPException(status_code=500, detail={"message": "MiniMax 响应无音频数据"})
-            audio_bytes = bytes.fromhex(hex_audio)
-            for i in range(0, len(audio_bytes), 4096):
-                yield audio_bytes[i : i + 4096]
+        for i in range(0, len(audio_bytes), 4096):
+            yield audio_bytes[i : i + 4096]
 
     return StreamingResponse(audio_stream(), media_type="audio/mpeg")
 

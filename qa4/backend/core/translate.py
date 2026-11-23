@@ -90,6 +90,46 @@ _FEAST_TYPE_MAP: dict[str, str] = {
 
 SourceItem = Union[str, dict[str, Any]]
 
+_S2T_CC = None
+_TERMS_CACHE: Optional[dict[str, Any]] = None
+_TERMS_SORTED: Optional[list[str]] = None
+
+
+def reset_translate_caches() -> None:
+    """测试钩子：清空 OpenCC / 术语表进程内缓存，避免用例间泄漏。"""
+    global _S2T_CC, _TERMS_CACHE, _TERMS_SORTED
+    _S2T_CC = None
+    _TERMS_CACHE = None
+    _TERMS_SORTED = None
+
+
+def _load_tw_terms() -> dict[str, Any]:
+    global _TERMS_CACHE, _TERMS_SORTED
+    if _TERMS_CACHE is not None:
+        return _TERMS_CACHE
+    if _TERMS_PATH.is_file():
+        raw = json.loads(_TERMS_PATH.read_text(encoding="utf-8"))
+        _TERMS_CACHE = raw if isinstance(raw, dict) else {}
+    else:
+        _TERMS_CACHE = {}
+    _TERMS_SORTED = sorted(_TERMS_CACHE.keys(), key=len, reverse=True)
+    return _TERMS_CACHE
+
+
+def _s2t_convert(text: str) -> str:
+    """简→繁：进程内复用 OpenCC，避免每行新建转换器。"""
+    global _S2T_CC
+    try:
+        if _S2T_CC is None:
+            from opencc import OpenCC
+
+            _S2T_CC = OpenCC("s2t")
+        return _S2T_CC.convert(text)
+    except ImportError:
+        import zhconv
+
+        return zhconv.convert(text, "zh-hant")
+
 
 def to_traditional(text: str) -> str:
     src = text or ""
@@ -98,35 +138,26 @@ def to_traditional(text: str) -> str:
     out = src
     placeholders: list[tuple[str, str]] = []
     try:
-        if _TERMS_PATH.is_file():
-            terms = json.loads(_TERMS_PATH.read_text(encoding="utf-8"))
-            if isinstance(terms, dict):
-                for idx, simp in enumerate(sorted(terms.keys(), key=len, reverse=True)):
-                    trad = terms.get(simp)
-                    if simp and trad is not None:
-                        ph = f"__TW_{idx}__"
-                        placeholders.append((ph, str(trad)))
-                        out = out.replace(simp, ph)
+        terms = _load_tw_terms()
+        for idx, simp in enumerate(_TERMS_SORTED or []):
+            trad = terms.get(simp)
+            if simp and trad is not None:
+                ph = f"__TW_{idx}__"
+                placeholders.append((ph, str(trad)))
+                out = out.replace(simp, ph)
         try:
-            from opencc import OpenCC
-
-            out = OpenCC("s2t").convert(out)
-        except ImportError:
+            out = _s2t_convert(out)
+        except ImportError as e:
+            logger.warning("OpenCC/zhconv 未安装，无法简繁转换")
+            raise RuntimeError("OpenCC/zhconv 未安装，无法简繁转换") from e
+        except Exception as e:
             try:
                 import zhconv
 
                 out = zhconv.convert(out, "zh-hant")
-            except ImportError as e:
-                logger.warning("OpenCC/zhconv 未安装，无法简繁转换")
-                raise RuntimeError("OpenCC/zhconv 未安装，无法简繁转换") from e
-        except Exception:
-            try:
-                import zhconv
-
-                out = zhconv.convert(out, "zh-hant")
-            except Exception as e:
-                logger.error("简转繁失败: %s", e)
-                raise RuntimeError(f"简繁转换失败：{type(e).__name__}") from e
+            except Exception as e2:
+                logger.error("简转繁失败: %s", e2)
+                raise RuntimeError(f"简繁转换失败：{type(e2).__name__}") from e2
         for ph, trad in placeholders:
             out = out.replace(ph, trad)
         return out
@@ -135,6 +166,25 @@ def to_traditional(text: str) -> str:
     except Exception as e:
         logger.error("简转繁失败: %s", e)
         raise RuntimeError(f"简繁转换失败：{type(e).__name__}") from e
+
+
+_EXCERPT_TITLE_LINE_RE = re.compile(r"(?m)^##\s*(重点原文摘录|重點原文摘錄)\s*$")
+_EXCERPT_TITLE_PH = "@@EXCERPT_TITLE_LINE@@"
+
+
+def mask_excerpt_title_line(text: str) -> tuple[str, Optional[str]]:
+    """英译前保护摘录标题行（含 ##），避免 Gemini 丢掉标题格式。"""
+    src = text or ""
+    m = _EXCERPT_TITLE_LINE_RE.search(src)
+    if not m:
+        return src, None
+    return _EXCERPT_TITLE_LINE_RE.sub(_EXCERPT_TITLE_PH, src, count=1), m.group(0)
+
+
+def unmask_excerpt_title_line(text: str, original_line: Optional[str]) -> str:
+    if not original_line:
+        return text or ""
+    return (text or "").replace(_EXCERPT_TITLE_PH, original_line)
 
 
 def mask_en_citations(text: str) -> tuple[str, dict[str, str]]:
@@ -430,9 +480,11 @@ def translate_answer(
                 body = body.split(marker, 1)[0]
                 break
         body = body.rstrip()
+        body, excerpt_line = mask_excerpt_title_line(body)
         masked, ph_map = mask_en_citations(body)
         translated = gemini_translate_en(masked) if masked.strip() else ""
         translated = unmask_en_citations(translated, ph_map)
+        translated = unmask_excerpt_title_line(translated, excerpt_line)
         en_sources = translate_sources_to_en(sources)
         return {"answer": translated, "sources": en_sources}
     raise ValueError(f"不支持的目标语言: {target_lang}")

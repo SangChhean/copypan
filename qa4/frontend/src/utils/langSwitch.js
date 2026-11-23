@@ -78,7 +78,23 @@ export async function switchMessageLang(m, lang, deps = {}) {
   }
 
   const text = originalTranslateText(m)
-  if (!text.trim()) return { skipped: true }
+  if (!text.trim()) {
+    // 经文/注解块无职事正文时：只切 currentLang，BibleMessage 用内嵌多语字段
+    const hasVerse =
+      m.intent === 'bible' && !!(m.verse || (m.verses && m.verses.length))
+    const hasTopicNotes =
+      m.intent === 'topic_notes' && !!(m.topicNotes && (m.topicNotes.items || []).length)
+    if (hasVerse || hasTopicNotes) {
+      m.currentLang = lang
+      return { local: lang }
+    }
+    // 生命读经/节期：direct 已带三语 HTML，不调翻译接口
+    if (Array.isArray(m.directs) && m.directs.some((d) => d && (d.html_zh || d.html_en || d.html_zh_tw))) {
+      m.currentLang = lang
+      return { local: lang, reading_json: true }
+    }
+    return { skipped: true }
+  }
 
   const sources = originalTranslateSources(m)
   const request = {

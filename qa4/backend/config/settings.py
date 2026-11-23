@@ -84,6 +84,18 @@ class Settings:
     llm_policy: dict[str, Any] = field(default_factory=dict)
     # 阶段 2：经文 / 检索
     bible_dir: Path = field(default_factory=lambda: _QA4_ROOT / "data" / "bible_data")
+    life_html_dir: Path = field(
+        default_factory=lambda: _QA4_ROOT / "data" / "zhi_shi_html" / "read_life_v2"
+    )
+    reading_json_dir: Path = field(
+        default_factory=lambda: _QA4_ROOT / "data" / "reading_json"
+    )
+    reading_json_supplement_dir: Path = field(
+        default_factory=lambda: _QA4_ROOT / "data" / "reading_json_supplement"
+    )
+    map_note_json_dir: Path = field(
+        default_factory=lambda: _QA4_ROOT / "data" / "map_note_json"
+    )
     graph_annotations_dir: Path = field(
         default_factory=lambda: _QA4_ROOT / "data" / "graph_annotations"
     )
@@ -245,6 +257,26 @@ def get_settings(*, require_runtime: bool = False) -> Settings:
         llm_strict_model=llm_strict_model,
         llm_policy=llm_policy,
         bible_dir=data_dir / "bible_data",
+        life_html_dir=(
+            Path(_get("QA4_LIFE_HTML_DIR") or "")
+            if _get("QA4_LIFE_HTML_DIR")
+            else data_dir / "zhi_shi_html" / "read_life_v2"
+        ),
+        reading_json_dir=(
+            Path(_get("QA4_READING_JSON_DIR") or "")
+            if _get("QA4_READING_JSON_DIR")
+            else data_dir / "reading_json"
+        ),
+        reading_json_supplement_dir=(
+            Path(_get("QA4_READING_SUPPLEMENT_DIR") or "")
+            if _get("QA4_READING_SUPPLEMENT_DIR")
+            else data_dir / "reading_json_supplement"
+        ),
+        map_note_json_dir=(
+            Path(_get("QA4_MAP_NOTE_JSON_DIR") or "")
+            if _get("QA4_MAP_NOTE_JSON_DIR")
+            else data_dir / "map_note_json"
+        ),
         graph_annotations_dir=(
             Path(_get("QA4_GRAPH_ANNOTATIONS_DIR") or "")
             if _get("QA4_GRAPH_ANNOTATIONS_DIR")

@@ -33,6 +33,8 @@ def _settings(tmp: Path, **over) -> Settings:
     reset_settings_cache()
     os.environ["QA4_LLM_MODE"] = "fake"
     os.environ["QA4_RETRIEVAL_MODE"] = "fake"
+    # 本文件断言 stable 占位提示词（live→503）；勿被进程内 draft 残留污染
+    os.environ["QA4_PROMPT_CHANNEL"] = "stable"
     os.environ["QA4_JWT_SECRET"] = "test-jwt"
     os.environ["QA4_ADMIN_TOKEN"] = "adm"
     os.environ["QA4_DATA_DIR"] = str(tmp)
@@ -84,6 +86,7 @@ class Stage3Base(unittest.IsolatedAsyncioTestCase):
         for k in [
             "QA4_LLM_MODE",
             "QA4_RETRIEVAL_MODE",
+            "QA4_PROMPT_CHANNEL",
             "QA4_JWT_SECRET",
             "QA4_ADMIN_TOKEN",
             "QA4_DATA_DIR",
@@ -106,8 +109,14 @@ class Stage3Base(unittest.IsolatedAsyncioTestCase):
 
 
 class TestPrompts(unittest.TestCase):
+    def setUp(self):
+        os.environ["QA4_PROMPT_CHANNEL"] = "stable"
+
+    def tearDown(self):
+        os.environ.pop("QA4_PROMPT_CHANNEL", None)
+
     def test_placeholder_and_current(self):
-        reg = PromptRegistry()
+        reg = PromptRegistry(channel="stable")
         self.assertTrue(reg.placeholder_steps())
         self.assertIn("step2", reg.versions())
         tpl = reg.get("step3")

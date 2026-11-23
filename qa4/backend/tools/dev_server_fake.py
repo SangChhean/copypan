@@ -36,18 +36,19 @@ SEED_HYMN = {
     "text": "（假后端占位歌词，非职事原文）主啊我爱你。",
 }
 SEED_LIFE = {
-    "_id": "life-rom-3",
-    "chunk_id": "life-rom-3",
+    "_id": "life-rom-3-1",
+    "chunk_id": "life_rom-3-1",
     "book_title": "罗马书生命读经",
     "message_title": "第三篇",
     "message_number": 3,
     "chunk_index": 1,
-    "text": "（假后端占位纲目段落）关于称义的要点。",
+    "text": "（假后端占位正文）关于称义的要点。",
 }
 
 
 def seed_docs_by_logical() -> dict[str, list[dict[str, Any]]]:
-    return {"hymns": [dict(SEED_HYMN)], "outline_12490": [dict(SEED_LIFE)]}
+    # 生命读经定向只读 text_life（不再用 outline_12490）
+    return {"hymns": [dict(SEED_HYMN)], "text_life": [dict(SEED_LIFE)]}
 
 
 def merge_seeded_search_es(fixture_docs: list[dict[str, Any]] | None = None):
@@ -66,11 +67,16 @@ def _targeted_with_seeds(deps: Any):
     from retrieval.targeted import TargetedFetcher
 
     es_t = merge_seeded_search_es()
+    settings = getattr(deps, "settings", None)
     return TargetedFetcher(
         es_t,
         bible=getattr(deps, "bible", None),
         feasts=list(getattr(deps, "feasts", None) or []),
         retrieval=getattr(deps, "retrieval", None),
+        life_books=list(getattr(deps, "life_books", None) or []),
+        life_html_dir=getattr(settings, "life_html_dir", None),
+        reading_json_dir=getattr(settings, "reading_json_dir", None),
+        reading_json_supplement_dir=getattr(settings, "reading_json_supplement_dir", None),
     )
 
 
@@ -84,8 +90,8 @@ class SeededFakeEs:
         self.url = "fake-seeded"
         self.index_map = {}
         self.last_ping_error = self._ping.last_ping_error
-        # 完整 fake_passages + 定向种子；勿传 []（会跳过 fixture，只剩 outline/hymns，
-        # 在 outline_12490 searchable=false 时一般问答会空）
+        # 完整 fake_passages + 定向种子；勿传 []（会跳过 fixture，只剩 text_life/hymns，
+        # 一般问答会空）
         self._search = merge_seeded_search_es(None)
 
     def ping(self) -> bool:

@@ -13,6 +13,28 @@ import {
   planIsComplex,
   planIsSensitive,
   planSubquestions,
+  renderDirectHtml,
+  pickDirectHtml,
+  directHasReadingJsonHtml,
+  showAnswerLangBar,
+  showTtsButton,
+  showAnswerDetailLink,
+  isTipOnlyAnswer,
+  htmlToPlainText,
+  directPlainForTts,
+  TTS_MAX_CHARS,
+  TTS_OVER_LIMIT_TIP,
+  ttsTextOverLimit,
+  messageTtsOverLimit,
+  ttsPlainForMessage,
+  bibleVerseAndNotesTtsText,
+  topicNotesTtsText,
+  detachTtsAudio,
+  directIsFeastHtml,
+  directIsLifeHtml,
+  MAP_NOTE_UI,
+  defaultMapNoteExpandedIndices,
+  isMapNoteDirect,
 } from './streamState.js'
 
 describe('streamState', () => {
@@ -114,6 +136,550 @@ describe('streamState', () => {
     expect(s.directs[2].text).toBe('块3')
   })
 
+  it('directHtml_ready_before_done', () => {
+    let s = createStreamState()
+    s = applyEvent(s, {
+      event: 'direct',
+      index: 0,
+      html: '<div class="outline level1">壹　总纲</div>',
+      text: '',
+      meta: { book_title: '2020年夏季训练', message_number: 1, content_type: 'html', source: 'html' },
+    })
+    const html = renderDirectHtml(s.directs)
+    expect(html).toBeTruthy()
+    expect(html).toContain('壹　总纲')
+    expect(s.done).toBeNull()
+    // 未收到 done 时仍可渲染（页面 directHtml 不依赖 done）
+    s = applyEvent(s, { event: 'done', answer: '摘录稍后' })
+    expect(s.done).toBeTruthy()
+    expect(renderDirectHtml(s.directs)).toContain('壹　总纲')
+  })
+
+  it('direct_life_html_single_block_render', () => {
+    const html = [
+      '<h3 class="life-title">第三篇</h3>',
+      '<div class="outline level0">无编号标题</div>',
+      '<div class="outline level1">壹　总纲</div>',
+      '<div class="outline level2">一　细目</div>',
+      '<div class="outline level3">１　条目</div>',
+      '<div class="outline level4">a　小点</div>',
+      '<div class="outline level5">余级</div>',
+      '<div class="hanging-indent"><span class="dujing-label">读经</span></div>',
+      '<div class="body">正文</div>',
+    ].join('')
+    const out = renderDirectHtml([
+      {
+        index: 0,
+        html,
+        text: '',
+        meta: {
+          book_title: '罗马书生命读经',
+          message_number: 3,
+          content_type: 'html',
+          source: 'html',
+        },
+      },
+    ])
+    expect(out).toContain('<details open>')
+    expect(out).toContain('罗马书生命读经 第3篇')
+    expect(out).toContain('class="life-html"')
+    expect(out).toContain('class="outline level0"')
+    expect(out).toContain('class="outline level1"')
+    expect(out).toContain('class="outline level2"')
+    expect(out).toContain('class="outline level3"')
+    expect(out).toContain('class="outline level4"')
+    expect(out).toContain('class="outline level5"')
+    expect(out).toContain('class="hanging-indent"')
+    expect(out).toContain('class="body"')
+    expect(out).not.toContain('<pre>')
+    expect(out).not.toContain('class="feast-html"')
+  })
+
+  it('direct_reading_json_picks_lang_html', () => {
+    const d = {
+      index: 0,
+      html: '<h3 class="life-title">简</h3>',
+      html_zh: '<h3 class="life-title">简</h3>',
+      html_zh_tw: '<h3 class="life-title">繁</h3>',
+      html_en: '<h3 class="life-title">EN</h3>',
+      meta: {
+        book_title: '以弗所书生命读经',
+        message_number: 2,
+        content_type: 'html',
+        source: 'reading_json',
+        index: 'life_html',
+      },
+    }
+    expect(pickDirectHtml(d, 'zh')).toContain('简')
+    expect(pickDirectHtml(d, 'zh_tw')).toContain('繁')
+    expect(pickDirectHtml(d, 'en')).toContain('EN')
+    expect(renderDirectHtml([d], 'en')).toContain('EN')
+    expect(renderDirectHtml([d], 'zh_tw')).toContain('繁')
+    expect(directHasReadingJsonHtml([d])).toBe(true)
+  })
+
+  it('showAnswerLangBar_true_for_direct_trilingual_html', () => {
+    const directs = [
+      {
+        html_zh: '<h3>简</h3>',
+        html_zh_tw: '<h3>繁</h3>',
+        html_en: '<h3>EN</h3>',
+      },
+    ]
+    expect(directHasReadingJsonHtml(directs)).toBe(true)
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        notFoundMsg: '',
+        directs,
+      }),
+    ).toBe(true)
+    // 切换语言只替换 HTML（本地），不依赖 plain
+    expect(renderDirectHtml(directs, 'zh_tw')).toContain('繁')
+    expect(renderDirectHtml(directs, 'en')).toContain('EN')
+    expect(renderDirectHtml(directs, 'zh')).toContain('简')
+  })
+
+  it('showAnswerLangBar_regression_bible_notes_plain', () => {
+    // 一般回答
+    expect(showAnswerLangBar({ plain: '职事摘录正文', directs: [] })).toBe(true)
+    // 经文/注解块
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        intent: 'bible',
+        verse: { book: 43, chapter: 3, verse: 16, footnotes: [{ num: 1, zh: '注' }] },
+      }),
+    ).toBe(true)
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        intent: 'bible',
+        verses: [{ book: 43, chapter: 3, verse: 16 }],
+      }),
+    ).toBe(true)
+    // 越界 tip_only：无三语/朗读
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        tipOnly: true,
+        notFoundMsg: '约3:16 只有 3 条注解，没有第5条',
+      }),
+    ).toBe(false)
+    expect(
+      showTtsButton({
+        plain: '',
+        tipOnly: true,
+        notFoundMsg: '约3:16 只有 3 条注解，没有第5条',
+      }),
+    ).toBe(false)
+    // not_found / 空消息
+    expect(showAnswerLangBar({ plain: '', notFoundMsg: '没有找到', directs: [] })).toBe(false)
+    expect(showAnswerLangBar({ plain: '', directs: [] })).toBe(false)
+    expect(showAnswerLangBar(null)).toBe(false)
+  })
+
+  it('bible_notes_tts_includes_verse_and_footnote_by_lang', () => {
+    const m = {
+      plain: '',
+      intent: 'bible',
+      currentLang: 'zh',
+      verse: {
+        book: 43,
+        chapter: 3,
+        verse: 16,
+        text_gb: '神爱世人',
+        text_big5: '神愛世人',
+        text_en: 'For God so loved',
+        footnotes: [
+          { num: 1, zh: '简注一', zh_big5: '繁註一', en: 'note one' },
+          { num: 2, zh: '简注二', zh_big5: '繁註二', en: 'note two' },
+        ],
+      },
+      bibleDisplay: { notes_only: true, hide_verse_text: false },
+    }
+    const zh = bibleVerseAndNotesTtsText(m)
+    expect(zh).toContain('神爱世人')
+    expect(zh).toContain('注1 简注一')
+    expect(zh).toContain('注2 简注二')
+    expect(ttsPlainForMessage(m)).toBe(zh)
+
+    const tw = bibleVerseAndNotesTtsText({ ...m, currentLang: 'zh_tw' })
+    expect(tw).toContain('神愛世人')
+    expect(tw).toContain('繁註一')
+
+    const en = bibleVerseAndNotesTtsText({ ...m, currentLang: 'en' })
+    expect(en).toContain('For God so loved')
+    expect(en).toContain('note one')
+  })
+
+  it('topic_notes_fold_title_is_core_only', () => {
+    expect(
+      formatDirectTitle({
+        meta: {
+          index: 'map_note_html',
+          source: 'map_note',
+          book_title: '圣经真理题库，第七系列　爱',
+          message_title: '第五篇　神的爱（一）',
+          message_number: 5,
+          display_title: '神的爱（一）',
+        },
+      }),
+    ).toBe('神的爱（一）')
+    expect(
+      formatDirectTitle({
+        meta: {
+          index: 'map_note_html',
+          source: 'map_note',
+          book_title: '圣经真理题库，第九系列',
+          message_title: '第二十二篇　蒙神称义',
+          message_number: 22,
+        },
+      }),
+    ).toBe('蒙神称义')
+  })
+
+  it('map_note_preview_all_collapsed_by_default_full_html_in_dom', () => {
+    const directs = [1, 2, 3].map((n) => ({
+      index: 'map_note_html',
+      source: 'map_note_json',
+      display_title: `题${n}`,
+      html_zh: `<h3 class="feast-title">题${n}</h3><div class="feast-dujing">读经：约${n}</div><div class="feast-outline feast-level1">壹　正文${n}很长很长很长</div>`,
+      html_zh_tw: `<h3 class="feast-title">題${n}</h3>`,
+      html_en: `<div class="reading-en-fallback-note">（English 暂无，显示中文）</div><h3 class="feast-title">题${n}</h3>`,
+      meta: { index: 'map_note_html', source: 'map_note_json', display_title: `题${n}` },
+    }))
+    expect(isMapNoteDirect(directs[0])).toBe(true)
+    expect(defaultMapNoteExpandedIndices(directs)).toEqual([])
+    expect(MAP_NOTE_UI.defaultExpandCount).toBe(0)
+    expect(MAP_NOTE_UI.previewMaxHeightPx).toBeGreaterThan(100)
+    const html = renderDirectHtml(directs, 'zh')
+    expect(html).not.toContain('map-note-card is-expanded')
+    expect((html.match(/is-collapsed/g) || []).length).toBe(3)
+    expect((html.match(/展开全文/g) || []).length).toBe(3)
+    expect(html).not.toContain('收起')
+    // 折叠篇全文仍在 DOM
+    expect(html).toContain('正文1很长很长很长')
+    expect(html).toContain('正文2很长很长很长')
+    expect(html).toContain('正文3很长很长很长')
+    const tw = renderDirectHtml(directs, 'zh_tw', { expandedIndices: [] })
+    expect(tw).toContain('題1')
+    const oneOpen = renderDirectHtml(directs, 'zh', { expandedIndices: [0] })
+    expect(oneOpen).toContain('map-note-card is-expanded')
+    expect(oneOpen).toContain('收起')
+    expect((oneOpen.match(/is-collapsed/g) || []).length).toBe(2)
+    // 复制用纯文本含全部篇
+    const plain = directPlainForTts(directs, 'zh')
+    expect(plain).toContain('题1')
+    expect(plain).toContain('题2')
+    expect(plain).toContain('题3')
+    expect(plain).toContain('正文2很长很长很长')
+  })
+
+  it('topic_notes_outline_html_lang_bar_no_tts_tip_hides', () => {
+    const outlineDirects = [
+      {
+        html_zh:
+          '<h3 class="feast-title">神的爱（一）</h3><div class="feast-outline feast-level1">壹　神就是爱</div>',
+        html_zh_tw: '<h3 class="feast-title">繁</h3>',
+        html_en: '<div class="reading-en-fallback-note">（English 暂无，显示中文）</div>',
+        meta: { index: 'map_note_html', source: 'map_note_json', display_title: '神的爱（一）' },
+      },
+    ]
+    expect(directIsFeastHtml(outlineDirects)).toBe(true)
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        tipOnly: false,
+        directs: outlineDirects,
+      }),
+    ).toBe(true)
+    expect(
+      showTtsButton({
+        plain: '',
+        tipOnly: false,
+        directs: outlineDirects,
+      }),
+    ).toBe(false)
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        tipOnly: true,
+        notFoundMsg: '没有找到与「量子纠缠泡沫」相关的纲目',
+        intent: 'topic_notes',
+      }),
+    ).toBe(false)
+    expect(
+      showTtsButton({
+        plain: '圣经真理题库里没有恰好同题的纲目，最接近的有：',
+        tipOnly: true,
+      }),
+    ).toBe(false)
+  })
+
+  it('bible_single_note_tts_only_one_footnote', () => {
+    const m = {
+      plain: '',
+      intent: 'bible',
+      currentLang: 'zh',
+      verse: {
+        text_gb: '神爱世人',
+        footnotes: [{ num: 1, zh: '仅此一条' }],
+      },
+    }
+    const t = bibleVerseAndNotesTtsText(m)
+    expect(t).toContain('神爱世人')
+    expect(t).toContain('注1 仅此一条')
+    expect(t).not.toContain('注2')
+  })
+
+  it('directPlainForTts_strips_html_for_current_lang', () => {
+    const directs = [
+      {
+        html_zh: '<h3 class="life-title">简题</h3><div class="body">简体正文</div>',
+        html_zh_tw: '<h3 class="life-title">繁題</h3><div class="body">繁體正文</div>',
+        html_en: '<h3 class="life-title">EN Title</h3><div class="body">English body</div>',
+      },
+    ]
+    expect(htmlToPlainText(directs[0].html_zh)).toContain('简题')
+    expect(htmlToPlainText(directs[0].html_zh)).not.toContain('<')
+    expect(directPlainForTts(directs, 'zh')).toContain('简体正文')
+    expect(directPlainForTts(directs, 'zh_tw')).toContain('繁體正文')
+    expect(directPlainForTts(directs, 'en')).toContain('English body')
+    // en 空则回退 html_zh（与 pickDirectHtml 一致）
+    expect(
+      directPlainForTts([{ html_zh: '<p>中文</p>', html_en: '' }], 'en'),
+    ).toContain('中文')
+  })
+
+  it('directPlainForTts_only_current_lang_length_matches_that_html', () => {
+    const directs = [
+      {
+        html_zh: '<h3 class="life-title">简题</h3><div class="body">简体甲乙丙</div>',
+        html_zh_tw: '<h3 class="life-title">繁題</h3><div class="body">繁體甲乙丙丁</div>',
+        html_en: '<h3 class="life-title">EN</h3><div class="body">English only body here</div>',
+      },
+    ]
+    const zhPlain = htmlToPlainText(directs[0].html_zh)
+    const twPlain = htmlToPlainText(directs[0].html_zh_tw)
+    const enPlain = htmlToPlainText(directs[0].html_en)
+    const ttsZh = directPlainForTts(directs, 'zh')
+    const ttsTw = directPlainForTts(directs, 'zh_tw')
+    const ttsEn = directPlainForTts(directs, 'en')
+    expect(ttsZh).toBe(zhPlain)
+    expect(ttsTw).toBe(twPlain)
+    expect(ttsEn).toBe(enPlain)
+    expect(ttsZh.length).toBe(zhPlain.length)
+    expect(ttsTw.length).toBe(twPlain.length)
+    expect(ttsEn.length).toBe(enPlain.length)
+    // 不含其它语言正文
+    expect(ttsZh).not.toContain('繁體')
+    expect(ttsZh).not.toContain('English only')
+    expect(ttsTw).not.toContain('简体')
+    expect(ttsTw).not.toContain('English only')
+    expect(ttsEn).not.toContain('简体')
+    expect(ttsEn).not.toContain('繁體')
+    // 远小于三语拼接
+    expect(ttsZh.length + ttsTw.length + ttsEn.length).toBeGreaterThan(ttsZh.length)
+    expect(ttsEn).not.toBe(ttsZh + ttsTw + ttsEn)
+  })
+
+  it('tip_only_hides_lang_bar_and_tts_content_keeps', () => {
+    // 提示型：notFoundMsg / tip_only / choose
+    expect(
+      isTipOnlyAnswer({
+        notFoundMsg: '没有找到相关内容：约3:16 只有 3 条注解，没有第5条',
+        plain: '',
+      }),
+    ).toBe(true)
+    expect(
+      showAnswerLangBar({
+        notFoundMsg: '没有找到相关内容：找不到这一节',
+        plain: '',
+      }),
+    ).toBe(false)
+    expect(
+      showTtsButton({
+        notFoundMsg: '没有找到相关内容',
+        plain: '',
+      }),
+    ).toBe(false)
+
+    const ambTip = {
+      plain: '「约翰」对应多卷生命读经，请指明：「约翰福音生命读经第3篇」',
+      tipOnly: true,
+      doneMeta: { tip_only: true },
+      directs: [],
+    }
+    expect(isTipOnlyAnswer(ambTip)).toBe(true)
+    expect(showAnswerLangBar(ambTip)).toBe(false)
+    expect(showTtsButton(ambTip)).toBe(false)
+
+    const fttaTip = {
+      plain: '没有 2030 年的全时间训练',
+      doneMeta: { tip_only: true },
+    }
+    expect(showAnswerLangBar(fttaTip)).toBe(false)
+
+    const chooseTip = {
+      plain: '找到多首可能的诗歌：',
+      choose: { candidates: [{ hymn_number: 1 }] },
+    }
+    expect(isTipOnlyAnswer(chooseTip)).toBe(true)
+    expect(showAnswerLangBar(chooseTip)).toBe(false)
+
+    // 正文型：职事 plain / 经文 / 生命读经 HTML
+    expect(showAnswerLangBar({ plain: '职事摘录正文', directs: [] })).toBe(true)
+    expect(showTtsButton({ plain: '职事摘录正文', directs: [] })).toBe(true)
+    expect(
+      showAnswerLangBar({
+        plain: '',
+        intent: 'bible',
+        verse: { book: 43, chapter: 3, verse: 16 },
+      }),
+    ).toBe(true)
+    const life = [
+      {
+        html_zh: '<h3>生命</h3>',
+        html_en: '<h3>Life</h3>',
+        meta: { index: 'life_html', book_no: 45 },
+      },
+    ]
+    expect(showAnswerLangBar({ plain: '', directs: life })).toBe(true)
+    expect(showTtsButton({ plain: '', directs: life })).toBe(true)
+  })
+
+  it('showAnswerDetailLink_always_hidden', () => {
+    expect(showAnswerDetailLink({ doneMeta: { request_id: 'r1' } })).toBe(false)
+    expect(showAnswerDetailLink(null)).toBe(false)
+  })
+
+  it('showTtsButton_hides_for_feast_keeps_for_life', () => {
+    const feast = [
+      {
+        html_zh: '<h3>节期</h3>',
+        html_en: '<h3>Feast</h3>',
+        meta: { index: 'feast_html', source: 'outline_feasts' },
+      },
+    ]
+    const life = [
+      {
+        html_zh: '<h3>生命</h3>',
+        html_en: '<h3>Life</h3>',
+        meta: { index: 'life_html', book_no: 45 },
+      },
+    ]
+    expect(directIsFeastHtml(feast)).toBe(true)
+    expect(showAnswerLangBar({ plain: '', directs: feast })).toBe(true)
+    expect(showTtsButton({ plain: '', directs: feast })).toBe(false)
+    expect(directIsLifeHtml(life)).toBe(true)
+    expect(showTtsButton({ plain: '', directs: life })).toBe(true)
+    expect(showTtsButton({ plain: '一般回答', directs: [] })).toBe(true)
+  })
+
+  it('tts_over_limit_greys_out_without_request_signal', () => {
+    const long = '甲'.repeat(TTS_MAX_CHARS + 1)
+    expect(ttsTextOverLimit(long)).toBe(true)
+    expect(ttsTextOverLimit('短')).toBe(false)
+    expect(TTS_OVER_LIMIT_TIP).toBe('篇幅过长，暂不支持朗读')
+    const m = {
+      plain: '',
+      currentLang: 'zh',
+      directs: [
+        {
+          html_zh: `<p>${long}</p>`,
+          html_en: '<p>short</p>',
+          meta: { index: 'life_html' },
+        },
+      ],
+    }
+    expect(messageTtsOverLimit(m)).toBe(true)
+    expect(showTtsButton(m)).toBe(true)
+    // 英文未超限
+    expect(messageTtsOverLimit({ ...m, currentLang: 'en' })).toBe(false)
+  })
+
+  it('tts_over_limit_at_exactly_max_chars_greys_out', () => {
+    // MiniMax「少于 10000」：恰好 10000 置灰；9999 可朗读
+    expect(ttsTextOverLimit('甲'.repeat(TTS_MAX_CHARS))).toBe(true)
+    expect(ttsTextOverLimit('乙'.repeat(TTS_MAX_CHARS - 1))).toBe(false)
+    const atMax = {
+      plain: '',
+      currentLang: 'zh',
+      directs: [
+        {
+          html_zh: `<p>${'甲'.repeat(TTS_MAX_CHARS)}</p>`,
+          meta: { index: 'life_html' },
+        },
+      ],
+    }
+    const under = {
+      plain: '',
+      currentLang: 'zh',
+      directs: [
+        {
+          html_zh: `<p>${'乙'.repeat(TTS_MAX_CHARS - 1)}</p>`,
+          meta: { index: 'life_html' },
+        },
+      ],
+    }
+    expect(messageTtsOverLimit(atMax)).toBe(true)
+    expect(messageTtsOverLimit(under)).toBe(false)
+  })
+
+  it('detachTtsAudio_clears_onerror_so_lang_switch_not_failure', () => {
+    const calls = { error: 0 }
+    const audio = {
+      onerror: () => {
+        calls.error += 1
+      },
+      onended: () => {},
+      pause() {},
+      removeAttribute() {},
+      src: 'blob:fake',
+      load() {},
+    }
+    detachTtsAudio(audio)
+    expect(audio.onerror).toBe(null)
+    expect(audio.onended).toBe(null)
+    expect(audio.src).toBe('')
+    // 主动中断后即便有人再触发错误回调也不应挂着旧 handler
+    if (typeof audio.onerror === 'function') audio.onerror()
+    expect(calls.error).toBe(0)
+  })
+
+  it('direct_feast_html_uses_feast_wrapper', () => {
+    const html = [
+      '<h3 class="feast-title">篇题甲</h3>',
+      '<div class="feast-outline feast-level1">壹　总纲</div>',
+      '<div class="feast-outline feast-level2">一　细目</div>',
+    ].join('')
+    const out = renderDirectHtml([
+      {
+        index: 0,
+        html,
+        text: '',
+        meta: {
+          book_title: '2020年夏季训练',
+          message_number: 1,
+          index: 'feast_html',
+          content_type: 'html',
+          source: 'outline_feasts',
+        },
+      },
+    ])
+    expect(out).toContain('class="feast-html"')
+    expect(out).toContain('feast-outline feast-level1')
+    expect(out).not.toContain('class="life-html"')
+    // 纯文本多块仍用 pre
+    const plain = renderDirectHtml([
+      { index: 0, text: '甲', meta: { book_title: '节期' } },
+      { index: 1, text: '乙', meta: { book_title: '节期' } },
+    ])
+    expect(plain).toContain('<pre>甲</pre>')
+    expect(plain).toContain('<pre>乙</pre>')
+  })
+
   it('error_invalidates_streamed_text', () => {
     let s = createStreamState()
     s = applyEvent(s, { event: 'token', text: '将作废' })
@@ -146,6 +712,22 @@ describe('streamState', () => {
     expect(() => decorateAnswerHtml('##')).not.toThrow()
     expect(decorateAnswerHtml('##')).toBe('##')
     expect(decorateAnswerHtml('###')).toBe('###')
+  })
+
+  it('decorateAnswerHtml_excerpt_title_uses_dedicated_class', () => {
+    const html = decorateAnswerHtml(
+      '## 重点原文摘录\n罗马书生命读经第13篇（第十三篇　在我们肉体中律法的捆绑（二））\n「原文」',
+    )
+    expect(html).toMatch(/<div class="excerpt-title">重点原文摘录<\/div>/)
+    expect(html).not.toMatch(/<div class="a-title">重点原文摘录<\/div>/)
+    expect(html).toContain('罗马书生命读经第13篇')
+    expect(html).toContain('class="quote"')
+    expect(html).not.toContain('重点原文摘录：')
+    const trad = decorateAnswerHtml('## 重點原文摘錄\n範圍\n「原文」')
+    expect(trad).toMatch(/<div class="excerpt-title">重點原文摘錄<\/div>/)
+    const plain = decorateAnswerHtml('## 总标题\n正文')
+    expect(plain).toMatch(/<div class="a-title">总标题<\/div>/)
+    expect(plain).not.toContain('excerpt-title')
   })
 
   it('citations_renumber_by_first_appearance_and_drop_unused', () => {

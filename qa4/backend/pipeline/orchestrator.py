@@ -33,7 +33,11 @@ def _done_payload(ctx: RequestContext) -> dict[str, Any]:
     from core.pricing import estimate_total_cost_usd
 
     ans = ctx.answer
-    return {
+    not_found = bool(ctx.not_found or ans.not_found)
+    awaiting = bool(ctx.awaiting_choice or ans.awaiting_choice)
+    # 提示型：规则早退文案 / 未找到 / 多选 — 前端据此隐藏三语与朗读
+    tip_only = bool(ctx.rule_early_done or not_found or awaiting or getattr(ctx, "tip_only", False))
+    payload = {
         "event": "done",
         "answer": ans.text,
         "citations": [c.model_dump() for c in ans.citations],
@@ -41,24 +45,57 @@ def _done_payload(ctx: RequestContext) -> dict[str, Any]:
         "cache_hit": ctx.cache_hit,
         "degraded": bool(ctx.degraded or ans.degraded),
         "degraded_reasons": list(ctx.degraded_reasons),
-        "not_found": bool(ctx.not_found or ans.not_found),
+        "not_found": not_found,
+        "tip_only": tip_only,
         "elapsed_ms": ctx.elapsed_ms(),
         "cost": estimate_total_cost_usd(ctx.tokens, ctx.models),
         "request_id": ctx.request_id,
         "main_type": ctx.plan.main_type if ctx.plan else "",
         "premise_note": ans.premise_note,
-        "awaiting_choice": bool(ctx.awaiting_choice or ans.awaiting_choice),
+        "awaiting_choice": awaiting,
         "lyrics_status": ctx.lyrics_status or ans.lyrics_status,
         "plan_source": (ctx.plan.source if ctx.plan else None),
         "choose_candidates": list(ans.choose_candidates or []),
         "rule_hits": list(ctx.rule_hits or []),
     }
+    try:
+        from core.debug_trace import print_request_trace
+
+        print_request_trace(ctx, payload)
+    except Exception:
+        pass
+    return payload
 
 
 def _chunk_direct(blocks: list[dict[str, Any]], size: int) -> list[dict[str, Any]]:
-    """按顺序分块：每块一个 block；超长 block 再按字数切。"""
+    """按顺序分块：每块一个 block；超长 block 再按字数切。
+
+    生命读经/节期 HTML（含 html 字段）：一篇一块，不按字数切，不推 segments。
+    若有 html_zh / html_zh_tw / html_en，一并放入事件（前端语言切换直用）。
+    """
     out: list[dict[str, Any]] = []
     for i, b in enumerate(blocks):
+        html = b.get("html") or b.get("html_zh")
+        if html:
+            skip_keys = {"text", "html", "html_zh", "html_zh_tw", "html_en", "segments"}
+            meta = {k: v for k, v in b.items() if k not in skip_keys}
+            meta["content_type"] = "html"
+            ev: dict[str, Any] = {
+                "index": i,
+                "text": "",
+                "html": str(html),
+                "meta": meta,
+                "part": 0,
+                "parts": 1,
+            }
+            if b.get("html_zh") is not None:
+                ev["html_zh"] = str(b.get("html_zh") or "")
+            if b.get("html_zh_tw") is not None:
+                ev["html_zh_tw"] = str(b.get("html_zh_tw") or "")
+            if b.get("html_en") is not None:
+                ev["html_en"] = str(b.get("html_en") or "")
+            out.append(ev)
+            continue
         text = str(b.get("text") or "")
         meta = {k: v for k, v in b.items() if k != "text"}
         if size <= 0 or len(text) <= size:
@@ -87,6 +124,14 @@ async def run_pipeline(
         history=list(history or []),
     )
     t_deadline = time.perf_counter() + total_timeout
+    _end_trace = lambda: None
+    try:
+        from core.debug_trace import begin_request, end_request as _end_trace_fn
+
+        begin_request()
+        _end_trace = _end_trace_fn
+    except Exception:
+        pass
 
     async def _budget(step: int) -> float:
         remain = max(0.1, t_deadline - time.perf_counter())
@@ -115,40 +160,61 @@ async def run_pipeline(
             return
         yield step_event(1, "完成", cache_hit=False)
 
-        # ---- 2 追问改写 ----
-        if ctx.history:
-            yield step_event(2, "开始")
-            ctx.question = await timed(ctx, 2, step02_rewrite.run(ctx, deps), await _budget(2))
-            yield step_event(2, "完成")
-            hit2 = deps.cache.lookup(ctx.question)
-            if hit2:
-                ctx.cache_hit = True
-                ctx.answer = Answer.model_validate(hit2.get("answer") or hit2)
-                yield _done_payload(ctx)
-                step09_record.write_trace(ctx, deps)
-                yield step_event(9, "完成")
-                return
+        # ---- 规则短路：原问已命中规则则跳过 step2/step3 一切模型（含有历史时）----
+        rule_plan = step03_plan.try_rule_short_circuit(ctx, deps)
+        if rule_plan is not None:
+            ctx.plan = rule_plan
+            ctx.record(2, skipped=True, reason="rule_short_circuit")
+            yield step_event(2, "跳过")
+            yield step_event(3, "完成" if not ctx.plan.degraded else "降级")
+            yield {
+                "event": "plan",
+                "main_type": ctx.plan.main_type,
+                "complex": ctx.plan.complex,
+                "subquestions": [sq.model_dump() for sq in ctx.plan.subquestions],
+                "understanding": ctx.plan.understanding,
+                "sensitive": ctx.plan.sensitive,
+                "restrictions": [r.model_dump() for r in ctx.plan.restrictions],
+                "locator": ctx.plan.locator.model_dump() if ctx.plan.locator else None,
+                "source": ctx.plan.source,
+                "rule_hits": list(ctx.rule_hits or []),
+                "lyrics_status": ctx.lyrics_status,
+            }
         else:
-            ctx.question = ctx.question_orig
-            ctx.record(2, skipped=True)
+            # ---- 2 追问改写 ----
+            if ctx.history:
+                yield step_event(2, "开始")
+                ctx.question = await timed(ctx, 2, step02_rewrite.run(ctx, deps), await _budget(2))
+                yield step_event(2, "完成")
+                hit2 = deps.cache.lookup(ctx.question)
+                if hit2:
+                    ctx.cache_hit = True
+                    ctx.answer = Answer.model_validate(hit2.get("answer") or hit2)
+                    yield _done_payload(ctx)
+                    step09_record.write_trace(ctx, deps)
+                    yield step_event(9, "完成")
+                    return
+            else:
+                ctx.question = ctx.question_orig
+                ctx.record(2, skipped=True)
 
-        # ---- 3 计划（含规则前置）----
-        yield step_event(3, "开始")
-        ctx.plan = await timed(ctx, 3, step03_plan.run(ctx, deps), await _budget(3))
-        yield step_event(3, "完成" if not ctx.plan.degraded else "降级")
-        yield {
-            "event": "plan",
-            "main_type": ctx.plan.main_type,
-            "complex": ctx.plan.complex,
-            "subquestions": [sq.model_dump() for sq in ctx.plan.subquestions],
-            "understanding": ctx.plan.understanding,
-            "sensitive": ctx.plan.sensitive,
-            "restrictions": [r.model_dump() for r in ctx.plan.restrictions],
-            "locator": ctx.plan.locator.model_dump() if ctx.plan.locator else None,
-            "source": ctx.plan.source,
-            "rule_hits": list(ctx.rule_hits or []),
-            "lyrics_status": ctx.lyrics_status,
-        }
+            # ---- 3 计划（含规则前置）----
+            yield step_event(3, "开始")
+            ctx.plan = await timed(ctx, 3, step03_plan.run(ctx, deps), await _budget(3))
+            yield step_event(3, "完成" if not ctx.plan.degraded else "降级")
+            yield {
+                "event": "plan",
+                "main_type": ctx.plan.main_type,
+                "complex": ctx.plan.complex,
+                "subquestions": [sq.model_dump() for sq in ctx.plan.subquestions],
+                "understanding": ctx.plan.understanding,
+                "sensitive": ctx.plan.sensitive,
+                "restrictions": [r.model_dump() for r in ctx.plan.restrictions],
+                "locator": ctx.plan.locator.model_dump() if ctx.plan.locator else None,
+                "source": ctx.plan.source,
+                "rule_hits": list(ctx.rule_hits or []),
+                "lyrics_status": ctx.lyrics_status,
+            }
 
         # 歌词 too_*/多选：本轮结束，不进 4–8
         if ctx.rule_early_done:
@@ -190,9 +256,28 @@ async def run_pipeline(
             yield step_event(6, "开始")
             ctx.targeted = await timed(ctx, 6, step06_retrieve.run_targeted(ctx, deps), await _budget(6))
             yield step_event(6, "完成", targeted_status=(ctx.targeted or {}).get("status"))
-            # 经文 / 诗歌：增发结构化展示事件（不改 step06 本体）；有载荷则不再推 plain direct
+            # 经文 / 注解 / 诗歌：增发结构化展示事件；有载荷则不再推 plain direct
             structured = None
-            if ctx.plan.main_type == "经文":
+            if ctx.plan.main_type == "注解" and getattr(
+                ctx.plan.locator, "note_topic", None
+            ):
+                # 话题注解：exact → feast 风格 direct HTML；near/none → tip_only 文案
+                tmeta = (ctx.targeted or {}).get("meta") or {}
+                match_mode = str(tmeta.get("match_mode") or "")
+                blocks = list((ctx.targeted or {}).get("blocks") or [])
+                if match_mode == "exact" and blocks:
+                    for ch in _chunk_direct(
+                        blocks, int(cfg.get("direct_chunk_chars", 800))
+                    ):
+                        yield {"event": "direct", **ch}
+                    structured = {"topic_notes": True, "match_mode": "exact"}
+                elif match_mode == "near" or tmeta.get("tip_only"):
+                    tip = str(tmeta.get("tip") or "").strip()
+                    if tip:
+                        ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                    ctx.tip_only = True
+                    structured = {"topic_notes": True, "match_mode": match_mode or "near"}
+            elif ctx.plan.main_type in {"经文", "注解"}:
                 try:
                     from scripture.normalize import parse_refs
                     from scripture.verse_payload import build_verse_data
@@ -203,11 +288,41 @@ async def run_pipeline(
                         bible=getattr(deps, "bible", None),
                         validate=getattr(deps, "bible", None) is not None,
                     )
+                    max_v = None
+                    if ctx.plan.main_type == "注解":
+                        from retrieval.targeted import scripture_caps
+
+                        _, max_v = scripture_caps()
                     structured = build_verse_data(
                         bible=getattr(deps, "bible", None),
                         refs=refs,
                         targeted=ctx.targeted,
+                        max_verses=max_v,
                     )
+                    if structured is not None and ctx.plan.main_type == "注解":
+                        # 注解题：经文原文 + 注解；不显示串珠/原文对照/职事
+                        from scripture.verse_payload import (
+                            apply_note_num_filter,
+                            strip_crossrefs_for_notes,
+                        )
+
+                        disp = {
+                            "notes_only": True,
+                            "hide_verse_text": False,
+                            "hide_biblehub": True,
+                            "hide_ministry": True,
+                            "hide_crossrefs": True,
+                        }
+                        if isinstance(structured, dict):
+                            structured = dict(structured)
+                            structured["display"] = disp
+                            note_num = getattr(loc, "note_num", None) if loc else None
+                            if note_num is not None:
+                                structured = apply_note_num_filter(
+                                    structured, int(note_num)
+                                )
+                            else:
+                                structured = strip_crossrefs_for_notes(structured)
                 except Exception:
                     structured = None
                 if structured is not None:
@@ -229,16 +344,98 @@ async def run_pipeline(
                     yield {"event": "direct", **ch}
             ctx.record(7, skipped=True, targeted_status=(ctx.targeted or {}).get("status"))
             yield step_event(8, "开始")
-            ctx.answer = await timed(ctx, 8, step08_answer.targeted_summary(ctx, deps), await _budget(8))
-            if (ctx.targeted or {}).get("status") in {"not_found", "not_supported"}:
-                ctx.not_found = True
-                if not ctx.answer.text:
+            if ctx.plan.main_type == "经文":
+                # 经文定向：只推 verse_data，不调 bible_ministry / step8_bible_ministry
+                ctx.answer = Answer(text="", premise_note=ctx.plan.understanding)
+                if (ctx.targeted or {}).get("status") in {"not_found", "not_supported"}:
+                    ctx.not_found = True
+                    if not ctx.answer.text:
+                        ctx.answer = Answer(
+                            text=f"没有找到要取的内容（{(ctx.targeted or {}).get('status')}）。",
+                            not_found=True,
+                            premise_note=ctx.plan.understanding,
+                        )
+                ctx.record(8, bible_ministry=False, skip_llm=True)
+                yield step_event(8, "完成")
+            elif ctx.plan.main_type == "注解":
+                # 注解只展示结构化内容，不做职事摘要 / 不调模型
+                loc = ctx.plan.locator
+                topic = str(getattr(loc, "note_topic", None) or "").strip() if loc else ""
+                tmeta = (ctx.targeted or {}).get("meta") or {}
+                match_mode = str(tmeta.get("match_mode") or "")
+                if not (ctx.answer and str(ctx.answer.text or "").strip()):
+                    ctx.answer = Answer(text="", premise_note=ctx.plan.understanding)
+                if topic and match_mode in {"near", "none", "error"}:
+                    tip = str(tmeta.get("tip") or "").strip()
+                    if not tip and match_mode in {"none", "near"}:
+                        tip = f"没有找到与「{topic}」相关的纲目"
+                    if tip:
+                        ctx.answer = Answer(
+                            text=tip,
+                            not_found=(match_mode == "none"),
+                            premise_note=ctx.plan.understanding,
+                        )
+                    ctx.tip_only = True
+                    if match_mode == "none":
+                        ctx.not_found = True
+                elif (ctx.targeted or {}).get("status") in {"not_found", "not_supported"}:
+                    ctx.not_found = True
+                    tip = (
+                        str(tmeta.get("tip") or "").strip()
+                        or (
+                            f"没有找到与「{topic}」相关的纲目"
+                            if topic
+                            else f"没有找到要取的内容（{(ctx.targeted or {}).get('status')}）。"
+                        )
+                    )
                     ctx.answer = Answer(
-                        text=f"没有找到要取的内容（{(ctx.targeted or {}).get('status')}）。",
+                        text=tip,
                         not_found=True,
                         premise_note=ctx.plan.understanding,
                     )
-            yield step_event(8, "完成" if not ctx.answer.degraded else "降级")
+                    if topic:
+                        ctx.tip_only = True
+                ctx.record(8, skip_llm=True, topic_notes=bool(topic), match_mode=match_mode or None)
+                yield step_event(8, "完成")
+            elif ctx.plan.main_type in {"生命读经", "节期纲目"}:
+                # 原文直出：不调 targeted_summary / step8_excerpt / verify_quotes
+                t = ctx.targeted or {}
+                meta = t.get("meta") or {}
+                notes = list(meta.get("notes") or [])
+                if t.get("status") in {"not_found", "not_supported"}:
+                    ctx.not_found = True
+                    missing = meta.get("missing")
+                    msg = "；".join(str(x) for x in notes if x) or (
+                        f"没有找到要取的内容{('：' + str(missing)) if missing else ''}。"
+                    )
+                    # 场次缺失 / 篇号越界：用 notes 原文（已是用户可见文案）
+                    if any("当前数据中没有这一场" in str(x) for x in notes):
+                        msg = "当前数据中没有这一场"
+                    elif any("没有这一篇" in str(x) for x in notes):
+                        msg = "没有这一篇"
+                    ctx.answer = Answer(
+                        text=msg,
+                        not_found=True,
+                        premise_note=ctx.plan.understanding,
+                    )
+                else:
+                    ctx.answer = Answer(text="", premise_note=ctx.plan.understanding)
+                if ctx.plan.main_type == "生命读经":
+                    ctx.record(8, life_source="reading_json", skip_llm=True)
+                else:
+                    ctx.record(8, feast_source="reading_json", skip_llm=True)
+                yield step_event(8, "完成")
+            else:
+                ctx.answer = await timed(ctx, 8, step08_answer.targeted_summary(ctx, deps), await _budget(8))
+                if (ctx.targeted or {}).get("status") in {"not_found", "not_supported"}:
+                    ctx.not_found = True
+                    if not ctx.answer.text:
+                        ctx.answer = Answer(
+                            text=f"没有找到要取的内容（{(ctx.targeted or {}).get('status')}）。",
+                            not_found=True,
+                            premise_note=ctx.plan.understanding,
+                        )
+                yield step_event(8, "完成" if not ctx.answer.degraded else "降级")
         else:
             # ---- 4 ----
             yield step_event(4, "开始")
@@ -309,6 +506,11 @@ async def run_pipeline(
             ctx.answer = Answer(text="处理问题时出错。", degraded=True)
         step09_record.write_trace(ctx, deps)
         yield _done_payload(ctx)
+    finally:
+        try:
+            _end_trace()
+        except Exception:
+            pass
 
 
 async def collect_ask(

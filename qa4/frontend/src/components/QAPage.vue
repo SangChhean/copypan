@@ -293,13 +293,13 @@
 
             <div v-if="!msg.loading && !msg.requestFailed" class="qa-disclaimer">
               <span v-if="msg.currentLang === 'en'">
-                The above content is quoted directly from the ministry messages.
+                Text in 「」 is quoted verbatim from the ministry messages; the rest is transitional wording.
               </span>
               <span v-else-if="msg.currentLang === 'zh_tw'">
-                以上內容直接摘自職事信息原文。
+                「」內為職事信息原文，其餘為銜接語。
               </span>
               <span v-else>
-                以上内容直接摘自职事信息原文。
+                「」内为职事信息原文，其余为衔接语。
               </span>
             </div>
           </div>
@@ -943,6 +943,20 @@ async function toggleTTS(msg, engine = 'google') {
   let rawText = ''
   if (lang === 'en') rawText = msg.translatedAnswers?.en?.answer || msg.answer || ''
   else rawText = msg.answer || '' // 简体和繁体都读简体原文
+  // 注解/无职事正文：读 verse_data 内嵌 footnotes（与经文块语言字段一致）
+  if (!String(rawText).trim() && msg.intent === 'bible' && (msg.verse || (msg.verses && msg.verses.length))) {
+    const fnKey = lang === 'en' ? 'en' : lang === 'zh_tw' ? 'zh_big5' : 'zh'
+    const rows = msg.verse ? [msg.verse] : msg.verses || []
+    const parts = []
+    for (const v of rows) {
+      for (const fn of v?.footnotes || []) {
+        const t = String(fn?.[fnKey] || fn?.zh || '').trim()
+        if (!t) continue
+        parts.push(lang === 'en' ? t : `注${fn.num != null ? fn.num : ''} ${t}`.trim())
+      }
+    }
+    rawText = parts.join('\n')
+  }
   console.log('[TTS] msg.id:', msg.id, 'currentLang:', msg.currentLang, 'answer前20:', (msg.answer || '').substring(0, 20), 'zh_tw:', msg.translatedAnswers?.zh_tw?.answer?.substring(0, 20))
 
   const plainText = await prepareTextForTTS(rawText, lang)
@@ -1086,6 +1100,12 @@ async function switchLang(msg, lang) {
     return
   }
   if (msg.translatedAnswers?.[lang]) {
+    msg.currentLang = lang
+    uiLang.value = lang
+    return
+  }
+  // 注解/无职事正文：BibleMessage 用内嵌多语，不调翻译接口
+  if (!(msg.answer || '').trim() && msg.intent === 'bible' && (msg.verse || (msg.verses && msg.verses.length))) {
     msg.currentLang = lang
     uiLang.value = lang
     return

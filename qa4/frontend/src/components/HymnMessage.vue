@@ -6,7 +6,7 @@
 
     <div v-for="(h, hi) in hymns" :key="hi" class="hymn-card">
       <div class="hymn-title-row">
-        <span class="hymn-title-text">{{ hymnTitle(h) }}</span>
+        <span class="hymn-title-text">{{ titleOf(h) }}</span>
         <button
           v-if="needsFold(h)"
           type="button"
@@ -16,11 +16,28 @@
           {{ folded[hi] === false ? '收起全文' : '展开全文' }}
         </button>
       </div>
+      <div v-if="crossRefOf(h)" class="hymn-cross-ref">{{ crossRefOf(h) }}</div>
       <div
         class="hymn-body"
         :class="{ folded: needsFold(h) && folded[hi] !== false }"
       >
-        <pre class="hymn-lyrics">{{ h.text || '' }}</pre>
+        <div class="hymn-stanzas">
+          <div
+            v-for="(st, si) in stanzasOf(h)"
+            :key="si"
+            class="hymn-stanza"
+            :class="{ 'no-label': !st.label }"
+          >
+            <span v-if="st.label" class="hymn-stanza-num">{{ st.label }}</span>
+            <div class="hymn-stanza-body">
+              <div
+                v-for="(ln, li) in st.lines"
+                :key="li"
+                class="hymn-stanza-line"
+              >{{ ln }}</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -36,11 +53,18 @@
 
 <script setup>
 import { computed, reactive, watch } from 'vue'
+import {
+  hymnCrossRefLabel,
+  hymnStanzasForDisplay,
+  hymnTitleText,
+} from '../utils/hymnUi.js'
 
 const props = defineProps({
   hymnData: { type: Object, default: null },
   generating: { type: Boolean, default: false },
   showMinistry: { type: Boolean, default: true },
+  /** 'zh' | 'zh_tw'：繁体用后端预转换字段，瞬间切换 */
+  lang: { type: String, default: 'zh' },
 })
 
 const folded = reactive({})
@@ -61,25 +85,25 @@ const notes = computed(() => {
 const FOLD_CHARS = 480
 
 function needsFold(h) {
-  return String((h && h.text) || '').length > FOLD_CHARS
+  const tw = props.lang === 'zh_tw'
+  const t = String((tw ? h.text_zh_tw || h.text : h.text) || '')
+  return t.length > FOLD_CHARS
 }
 
 function toggleFold(hi) {
-  // 默认折叠：undefined/true = 折叠；false = 展开
   folded[hi] = folded[hi] === false ? true : false
 }
 
-function hymnTitle(h) {
-  const series = h.series_zh || h.series || '大本'
-  const num = h.hymn_number != null ? h.hymn_number : ''
-  const name = (h.name || h.title || '').trim()
-  const head = num !== '' ? `${series}第${num}首` : series
-  if (!name) return head
-  // name 常已含「诗歌第N首　主题」——若重复则只显示 name
-  if (name.includes(String(num)) && (name.includes('第') || name.includes(series))) {
-    return name.replace(/\s*<[^>]+>[\s\S]*$/u, '').trim() || name
-  }
-  return `${head}　${name}`
+function titleOf(h) {
+  return hymnTitleText(h, props.lang)
+}
+
+function crossRefOf(h) {
+  return hymnCrossRefLabel(h, props.lang)
+}
+
+function stanzasOf(h) {
+  return hymnStanzasForDisplay(h, props.lang)
 }
 
 watch(
@@ -118,6 +142,13 @@ watch(
   gap: 8px;
   margin-bottom: 8px;
 }
+.hymn-cross-ref {
+  text-align: center;
+  font-weight: 600;
+  margin: -4px 0 8px;
+  color: var(--color-text-secondary, #666);
+  font-size: 13px;
+}
 .hymn-title-text {
   font-size: 1.15em;
   font-weight: 600;
@@ -152,19 +183,57 @@ watch(
   background: linear-gradient(transparent, #fff);
   pointer-events: none;
 }
-.hymn-lyrics {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
+
+.hymn-stanzas {
+  --hymn-stanza-gap: 0.8em;
+  /* 节号列宽（右对齐，保证「一」「六」歌词起点一致） */
+  --hymn-num-width: 2em;
+  /* 节号与歌词间距（约原 0.4em 的 2.5 倍） */
+  --hymn-num-gap: 1em;
   font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   font-size: 15px;
   line-height: 1.75;
   color: #222;
+  word-break: break-word;
 }
+.hymn-stanza {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--hymn-num-gap);
+  margin-bottom: var(--hymn-stanza-gap);
+}
+.hymn-stanza:last-child {
+  margin-bottom: 0;
+}
+.hymn-stanza.no-label {
+  display: block;
+}
+.hymn-stanza-num {
+  flex: 0 0 var(--hymn-num-width);
+  width: var(--hymn-num-width);
+  text-align: right;
+  line-height: 1.75;
+  user-select: none;
+}
+.hymn-stanza-body {
+  flex: 1;
+  min-width: 0;
+}
+.hymn-stanza-line {
+  white-space: pre-wrap;
+  min-height: 1.75em;
+}
+
 @media (max-width: 768px) {
   .hymn-title-text { font-size: 1.05em; }
-  .hymn-lyrics { font-size: 14px; line-height: 1.7; }
+  .hymn-stanzas { font-size: 14px; line-height: 1.7; }
+  .hymn-stanza-num { line-height: 1.7; }
+  .hymn-stanza-line { min-height: 1.7em; }
   .hymn-note { font-size: 13px; }
+  .hymn-stanzas {
+    --hymn-num-width: 1.75em;
+    --hymn-num-gap: 1em;
+  }
 }
 .ministry-header {
   display: flex;

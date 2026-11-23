@@ -120,19 +120,35 @@ class TestEsFailureRecord(unittest.TestCase):
 
 
 class TestTranslateMissingOpencc(unittest.TestCase):
+    def setUp(self):
+        from core import translate as tr
+
+        tr.reset_translate_caches()
+
+    def tearDown(self):
+        from core import translate as tr
+
+        tr.reset_translate_caches()
+
     def test_to_traditional_raises_when_missing(self):
         from core import translate as tr
 
-        saved = {k: sys.modules[k] for k in list(sys.modules) if k == "opencc" or k.startswith("opencc.") or k == "zhconv"}
+        saved = {
+            k: sys.modules[k]
+            for k in list(sys.modules)
+            if k == "opencc" or k.startswith("opencc.") or k == "zhconv"
+        }
         for k in saved:
             sys.modules.pop(k, None)
         try:
+            tr.reset_translate_caches()
             with mock.patch.dict(sys.modules, {"opencc": None, "zhconv": None}):
                 with self.assertRaises(RuntimeError) as cm:
                     tr.to_traditional("神的爱")
             self.assertIn("未安装", str(cm.exception))
         finally:
             sys.modules.update(saved)
+            tr.reset_translate_caches()
 
 
 if __name__ == "__main__":

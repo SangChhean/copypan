@@ -3,8 +3,14 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 from core import translate as tr
 
@@ -44,6 +50,21 @@ class TestMaskBracketCitations(unittest.TestCase):
         with self.assertLogs("qa4.translate", level="WARNING") as cm:
             tr.unmask_en_citations(broken, ph)
         self.assertTrue(any("citation unmask mismatch" in r for r in cm.output))
+
+    def test_excerpt_title_line_kept_on_en_and_zh_tw(self):
+        body = "## 重点原文摘录\n罗马书生命读经第13篇\n「原文」"
+
+        def fake_gemini(text: str) -> str:
+            # 若未保护，模型可能丢掉 ##；此处模拟吃掉占位以外的中文
+            return text.replace("罗马书生命读经第13篇", "Romans Life-study msg. 13").replace(
+                "「原文」", '"quote"'
+            )
+
+        with mock.patch.object(tr, "gemini_translate_en", side_effect=fake_gemini):
+            en = tr.translate_answer(text=body, sources=[], target_lang="en")
+        self.assertTrue(en["answer"].startswith("## 重点原文摘录\n"))
+        tw = tr.translate_answer(text=body, sources=[], target_lang="zh_tw")
+        self.assertTrue(tw["answer"].startswith("## 重點原文摘錄\n"))
 
 
 if __name__ == "__main__":

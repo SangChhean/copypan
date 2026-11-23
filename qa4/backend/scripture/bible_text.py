@@ -51,6 +51,10 @@ class BookData:
     book_no: int
     name_gb: str
     abbr_gb: str
+    name_big5: str = ""
+    name_en: str = ""
+    abbr_big5: str = ""
+    abbr_en: str = ""
     chapters: dict[int, dict[int, dict[str, Any]]] = field(default_factory=dict)
     chapter_titles: dict[int, str] = field(default_factory=dict)
 
@@ -94,6 +98,10 @@ class BibleText:
                 book_no=int(raw.get("book") or book_no),
                 name_gb=str(raw.get("name_gb") or ""),
                 abbr_gb=str(raw.get("abbr_gb") or ""),
+                name_big5=str(raw.get("name_big5") or ""),
+                name_en=str(raw.get("name_en") or ""),
+                abbr_big5=str(raw.get("abbr_big5") or ""),
+                abbr_en=str(raw.get("abbr_en") or ""),
             )
             for ch in raw.get("chapters") or []:
                 if not isinstance(ch, dict) or ch.get("chapter") is None:
@@ -139,7 +147,7 @@ class BibleText:
 
     # ---------------- 取经文 ----------------
     def _decorate(self, bd: BookData, chapter: int, v: dict[str, Any]) -> dict[str, Any]:
-        # book / name_gb：与 3.0 front BibleMessage 字段对齐
+        # book / name_*：与 3.0 front BibleMessage 字段对齐（卷级中英繁书名）
         return {
             **v,
             "book": bd.book_no,
@@ -147,8 +155,12 @@ class BibleText:
             "chapter": chapter,
             "book_name": bd.name_gb,
             "name_gb": bd.name_gb,
+            "name_big5": bd.name_big5 or bd.name_gb,
+            "name_en": bd.name_en or bd.name_gb,
             "abbr": bd.abbr_gb,
             "abbr_gb": bd.abbr_gb,
+            "abbr_big5": bd.abbr_big5 or bd.abbr_gb,
+            "abbr_en": bd.abbr_en or bd.abbr_gb,
         }
 
     def get_verse(self, book_no: int, chapter: int, verse: int) -> Optional[dict[str, Any]]:

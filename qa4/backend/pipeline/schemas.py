@@ -29,12 +29,13 @@ class QType(str, Enum):
     生命读经 = "生命读经"
     节期纲目 = "节期纲目"
     注解 = "注解"
+    话题注解 = "话题注解"  # 模型题型；后处理收成 注解+note_topic
     诗歌 = "诗歌"
     经文 = "经文"
 
 
-TARGETED_TYPES = {"生命读经", "节期纲目", "注解", "诗歌", "经文"}
-GENERAL_TYPES = {t.value for t in QType if t.value not in TARGETED_TYPES}
+TARGETED_TYPES = {"生命读经", "节期纲目", "注解", "话题注解", "诗歌", "经文"}
+GENERAL_TYPES = {t.value for t in QType if t.value not in TARGETED_TYPES and t.value != "话题注解"}
 
 # 话语检索 ≡ 核实说法（跳过第 5 步、把关规则、不放宽重试）
 _VERIFY_LIKE = frozenset({"核实说法", "话语检索"})
@@ -44,7 +45,10 @@ _DEFAULT_BEHAVIOR = frozenset({"默认", "真理", "列举", "人物与历史", 
 
 def coerce_qtype(v: Any) -> str:
     s = str(v or "").strip()
-    return s if s in {t.value for t in QType} else QType.默认.value
+    # 话题注解：允许进入 Plan，postprocess 再收成「注解」+ note_topic
+    if s in {t.value for t in QType}:
+        return s
+    return QType.默认.value
 
 
 def is_verify_like(qtype: str) -> bool:
@@ -89,6 +93,10 @@ class Locator(BaseModel):
     hymn_number: Optional[int] = None
     scripture: Optional[str] = None
     note_topic: Optional[str] = None
+    # 话题注解限书卷（1–66）；与 note_topic 合用
+    note_book_no: Optional[int] = None
+    # 单节第 N 条注解（notes_rule 注N）；None=该节全部注解
+    note_num: Optional[int] = None
 
 
 class SubQuestion(BaseModel):

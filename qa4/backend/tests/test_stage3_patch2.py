@@ -40,6 +40,7 @@ def _settings(tmp: Path):
     reset_settings_cache()
     os.environ["QA4_LLM_MODE"] = "fake"
     os.environ["QA4_RETRIEVAL_MODE"] = "fake"
+    os.environ["QA4_PROMPT_CHANNEL"] = "stable"
     os.environ["QA4_JWT_SECRET"] = "test-jwt"
     os.environ["QA4_ADMIN_TOKEN"] = "adm"
     os.environ["QA4_DATA_DIR"] = str(tmp)

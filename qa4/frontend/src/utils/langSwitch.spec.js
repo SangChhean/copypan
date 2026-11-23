@@ -93,6 +93,64 @@ describe('switchMessageLang', () => {
     expect(calls[1].sources[0].zh).not.toMatch(/經/)
   })
 
+  it('reading_json direct 三语：无 plain 时本地切语言不调翻译', async () => {
+    const m = makeMsg({
+      plain: '',
+      plainDisplay: '',
+      bibliography: '',
+      sourceItems: [],
+      directs: [
+        {
+          html_zh: '<h3>简</h3>',
+          html_zh_tw: '<h3>繁</h3>',
+          html_en: '<h3>EN</h3>',
+        },
+      ],
+    })
+    const translate = vi.fn(async () => ({ answer: 'should-not-run', sources: [] }))
+    const r = await switchMessageLang(m, 'en', { translate })
+    expect(r.local).toBe('en')
+    expect(r.reading_json).toBe(true)
+    expect(m.currentLang).toBe('en')
+    expect(translate).not.toHaveBeenCalled()
+
+    // 繁體同样不请求
+    m.currentLang = 'zh'
+    await switchMessageLang(m, 'zh_tw', { translate })
+    expect(m.currentLang).toBe('zh_tw')
+    expect(translate).not.toHaveBeenCalled()
+
+    // 回简体仍不请求
+    await switchMessageLang(m, 'zh', { translate })
+    expect(m.currentLang).toBe('zh')
+    expect(translate).not.toHaveBeenCalled()
+  })
+
+  it('注解块无 plain：繁/英只切 currentLang，不调翻译', async () => {
+    const m = makeMsg({
+      plain: '',
+      plainDisplay: '',
+      bibliography: '',
+      sourceItems: [],
+      intent: 'bible',
+      verse: {
+        book: 43,
+        chapter: 3,
+        verse: 16,
+        footnotes: [{ num: 1, zh: '直译', zh_big5: '直譯', en: 'lit.' }],
+      },
+    })
+    const translate = vi.fn(async () => ({ answer: 'should-not-run', sources: [] }))
+    await switchMessageLang(m, 'zh_tw', { translate })
+    expect(m.currentLang).toBe('zh_tw')
+    expect(translate).not.toHaveBeenCalled()
+    await switchMessageLang(m, 'en', { translate })
+    expect(m.currentLang).toBe('en')
+    expect(translate).not.toHaveBeenCalled()
+    await switchMessageLang(m, 'zh', { translate })
+    expect(m.currentLang).toBe('zh')
+  })
+
   it('简→繁→英→繁→简 任意顺序可用且回简体不调接口', async () => {
     const m = makeMsg()
     const translate = vi.fn(async (req) => {

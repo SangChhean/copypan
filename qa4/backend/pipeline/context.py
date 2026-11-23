@@ -53,6 +53,7 @@ class RequestContext:
     lyrics_status: Optional[str] = None
     awaiting_choice: bool = False
     rule_early_done: bool = False  # too_*/choose 等：step3 后直接收尾
+    tip_only: bool = False  # 近邻提示等：有文案但无正文/三语栏
     steps: dict[str, Any] = field(default_factory=dict)
     timings_ms: dict[str, int] = field(default_factory=dict)
     tokens: dict[str, Any] = field(default_factory=dict)

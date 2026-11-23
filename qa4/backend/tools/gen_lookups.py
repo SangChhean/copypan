@@ -565,6 +565,7 @@ def build_volume_csv(draft: Path) -> tuple[list[dict], list[str]]:
 
 
 def build_life_books(root: Path) -> list[dict]:
+    """从 text_life 源（非 outline_12490）汇总：book_title → message_count / chunk_count。"""
     msgs: dict[str, set] = defaultdict(set)
     chunks: Counter = Counter()
     for rec in iter_jsonl_records(root):

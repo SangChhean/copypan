@@ -47,6 +47,7 @@
           :key="m.id"
           class="qa-msg-row"
           :class="m.role === 'user' ? 'qa-msg-row--user' : 'qa-msg-row--assistant'"
+          :data-msg-row-id="m.id"
         >
           <div v-if="m.role === 'user'" class="qa-bubble qa-bubble-user">{{ m.content }}</div>
           <div v-else class="qa-bubble qa-bubble-assistant">
@@ -77,17 +78,51 @@
               :verse="m.verse"
               :verses="m.verses"
               :query-type="m.queryType || 'verse'"
-              :generating="m.bibleGenerating"
+              :lang="m.currentLang || 'gb'"
+              :generating="m.bibleGenerating && !(m.bibleDisplay && m.bibleDisplay.hide_ministry)"
+              :hide-verse-text="!!(m.bibleDisplay && m.bibleDisplay.hide_verse_text)"
+              :hide-biblehub="!!(m.bibleDisplay && m.bibleDisplay.hide_biblehub)"
+              :hide-ministry="true"
+              :notes-only="!!(m.bibleDisplay && m.bibleDisplay.notes_only)"
+              :note-num="m.bibleDisplay && m.bibleDisplay.note_num != null ? m.bibleDisplay.note_num : null"
             />
+            <div v-if="m.intent === 'topic_notes' && m.topicNotes" class="topic-notes">
+              <div v-if="m.topicNotes.header" class="topic-notes-header">{{ m.topicNotes.header }}</div>
+              <div
+                v-for="(it, ti) in m.topicNotes.items || []"
+                :key="'tn-' + ti"
+                class="topic-notes-item"
+              >
+                <BibleMessage
+                  v-if="it.verse"
+                  :verse="it.verse"
+                  :query-type="it.query_type || 'verse'"
+                  :lang="m.currentLang || 'gb'"
+                  :hide-verse-text="false"
+                  :hide-biblehub="true"
+                  :hide-ministry="true"
+                  :notes-only="true"
+                  :note-num="it.note_num != null ? it.note_num : null"
+                />
+                <div v-else-if="it.fallback" class="topic-note-fallback">
+                  <div class="topic-note-fallback-title">
+                    {{ it.fallback.source_zh || [it.fallback.book_title, it.fallback.message_title].filter(Boolean).join(' ') }}
+                  </div>
+                  <div class="topic-note-fallback-body">{{ it.fallback.text }}</div>
+                </div>
+              </div>
+            </div>
             <HymnMessage
               v-if="m.intent === 'hymn' && m.hymnData"
               :hymn-data="m.hymnData"
+              :lang="m.currentLang === 'zh_tw' ? 'zh_tw' : 'zh'"
               :generating="m.hymnGenerating"
               :show-ministry="!!(m.html || m.hymnGenerating)"
             />
             <div
               v-if="m.directHtml && m.intent !== 'bible' && m.intent !== 'hymn'"
               class="direct"
+              @click="onDirectClick($event, m)"
               v-html="m.directHtml"
             ></div>
             <div v-if="m.choose" class="choose">
@@ -139,7 +174,7 @@
               <span v-if="m.elapsed != null && m.elapsed !== ''" class="qa-meta-time">{{ m.elapsed }}s</span>
               <span class="qa-meta-cost">${{ Number(m.cost || 0).toFixed(4) }}</span>
             </div>
-            <div v-if="m.doneMeta && showDevMeta" class="qa-meta detail-line">
+            <div v-if="showDetailEntry(m)" class="qa-meta detail-line">
               <button type="button" class="linkish" @click="m.showDetail = !m.showDetail">
                 {{ m.showDetail ? '收起详情' : '详情' }}
               </button>
@@ -215,10 +250,10 @@
                   👎
                 </button>
               </div>
-              <div v-if="!m.notFoundMsg && m.plain" class="qa-action-row2">
+              <div v-if="showLangBar(m)" class="qa-action-row2">
                 <div class="qa-lang-toggle">
                   <button
-                    v-for="opt in langOptions"
+                    v-for="opt in langOptionsFor(m)"
                     :key="opt.value"
                     type="button"
                     class="qa-lang-toggle-btn"
@@ -230,9 +265,10 @@
                   </button>
                 </div>
                 <button
+                  v-if="showTtsBtn(m)"
                   type="button"
                   class="qa-tts-btn qa-tts-btn--minimax"
-                  :disabled="ttsState(m) === 'loading'"
+                  :disabled="ttsState(m) === 'loading' || messageTtsOverLimit(m)"
                   :title="ttsTitle(m)"
                   @click="toggleTTS(m)"
                 >
@@ -241,13 +277,20 @@
                   <span v-else-if="ttsState(m) === 'paused'">{{ ttsProgress(m) ? `▶ ${ttsProgress(m)}` : '▶' }}</span>
                   <span v-else>{{ ttsIdleLabel(m) }}</span>
                 </button>
+                <span
+                  v-if="showTtsBtn(m) && messageTtsOverLimit(m)"
+                  class="qa-tts-overlimit-tip"
+                >{{ TTS_OVER_LIMIT_TIP }}</span>
               </div>
             </div>
 
-            <div v-if="!m.loading && !m.error" class="qa-disclaimer">
-              <span v-if="m.currentLang === 'en'">The above content is quoted directly from the ministry messages.</span>
-              <span v-else-if="m.currentLang === 'zh_tw'">以上內容直接摘自職事信息原文。</span>
-              <span v-else>以上内容直接摘自职事信息原文。</span>
+            <div
+              v-if="showMinistryDisclaimer(m)"
+              class="qa-disclaimer"
+            >
+              <span v-if="m.currentLang === 'en'">Text in 「」 is quoted verbatim from the ministry messages; the rest is transitional wording.</span>
+              <span v-else-if="m.currentLang === 'zh_tw'">「」內為職事信息原文，其餘為銜接語。</span>
+              <span v-else>「」内为职事信息原文，其余为衔接语。</span>
             </div>
           </div>
         </div>
@@ -379,10 +422,25 @@ import {
   decorateAnswerHtml,
   chooseFollowupQuestion,
   truncateHistory,
-  formatDirectTitle,
   formatNotFoundMessage,
   planSubquestions,
   doneAnswerText,
+  renderDirectHtml,
+  showAnswerLangBar,
+  showTtsButton,
+  showMinistryDisclaimer as showMinistryDisclaimerFn,
+  showAnswerDetailLink,
+  directHasReadingJsonHtml,
+  directPlainForTts,
+  defaultMapNoteExpandedIndices,
+  isMapNoteDirect,
+  MAP_NOTE_UI,
+  bibleVerseAndNotesTtsText,
+  topicNotesTtsText,
+  messageTtsOverLimit,
+  detachTtsAudio,
+  TTS_OVER_LIMIT_TIP,
+  TTS_MAX_CHARS,
 } from '../utils/streamState.js'
 import { sourcesTitle, switchMessageLang } from '../utils/langSwitch.js'
 import {
@@ -390,6 +448,12 @@ import {
   resolveAnswerElapsed,
 } from '../utils/answerMeta.js'
 import { createTypewriter, citeSupNoRenumber } from '../utils/typewriter.js'
+import {
+  computeChatScrollTarget,
+  questionOffsetTopInContainer,
+  QA_SCROLL_MARGIN_TOP,
+} from '../utils/chatScroll.js'
+import { hymnPlainForCopy, langOptionsForMessage } from '../utils/hymnUi.js'
 
 /** 当前问答打字机；新问题 / 卸载时 clear。 */
 let activeTypewriter = null
@@ -470,11 +534,9 @@ const examples = [
   '创世记生命读经第三十篇的重点是什么？',
 ]
 
-const langOptions = [
-  { value: 'zh', label: '简体' },
-  { value: 'zh_tw', label: '繁體' },
-  { value: 'en', label: 'English' },
-]
+function langOptionsFor(m) {
+  return langOptionsForMessage(m)
+}
 
 const avatarText = computed(() => (currentUsername.value || '?').slice(0, 1).toUpperCase())
 
@@ -538,12 +600,17 @@ onBeforeUnmount(() => {
   stopTTS()
 })
 
-/** 管理员路径或 ?dev=1 时显示详情（含 request_id）。 */
+/** 管理员路径或 ?dev=1 时显示详情（含 request_id）。保留逻辑；界面入口由 showAnswerDetailLink 关闭。 */
 const showDevMeta = computed(() => {
   if (route.query.dev === '1' || route.query.dev === 'true') return true
   if (typeof localStorage !== 'undefined' && localStorage.getItem('qa4_admin_token')) return true
-  return true // 仍提供「详情」按钮，默认折叠；普通用户可不点开
+  return true
 })
+
+/** 页脚「详情」：规格上隐藏，不删详情组件代码。 */
+function showDetailEntry(m) {
+  return showAnswerDetailLink(m) && showDevMeta.value && !!(m && m.doneMeta)
+}
 
 function logout() {
   clearAuth()
@@ -578,9 +645,21 @@ function retryLast(m) {
   submit()
 }
 
-function scrollBottom() {
+/** 新问题发出后：问题气泡顶部对齐可视区顶部附近；流式/完成不跟滚。 */
+function scrollToNewQuestion(userMsgId) {
   nextTick(() => {
-    if (mainEl.value) mainEl.value.scrollTop = mainEl.value.scrollHeight
+    const container = mainEl.value
+    if (!container) return
+    const row = container.querySelector(`[data-msg-row-id="${userMsgId}"]`)
+    if (!row) return
+    const target = computeChatScrollTarget('new_question', {
+      containerScrollTop: container.scrollTop,
+      containerClientHeight: container.clientHeight,
+      containerScrollHeight: container.scrollHeight,
+      questionOffsetTop: questionOffsetTopInContainer(container, row),
+      marginTop: QA_SCROLL_MARGIN_TOP,
+    })
+    if (target) container.scrollTop = target.scrollTop
   })
 }
 
@@ -590,29 +669,21 @@ function historyPayload() {
     const m = messages.value[i]
     if (m.role === 'user') {
       const a = messages.value[i + 1]
-      if (a && a.role === 'assistant' && a.plain) {
-        turns.push({ question: m.content, answer: a.plain })
+      if (a && a.role === 'assistant') {
+        const answer = a.plain || a.notFoundMsg || a.tipText || ''
+        if (!answer) continue
+        const mt = a.plan?.main_type || a.plan?.mainType || a.doneMeta?.main_type || ''
+        const src = a.doneMeta?.plan_source || a.plan?.source || ''
+        turns.push({
+          question: m.content,
+          answer,
+          main_type: mt || undefined,
+          plan_source: src || undefined,
+        })
       }
     }
   }
   return truncateHistory(turns, 3)
-}
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-function renderDirectHtml(directs) {
-  return (directs || [])
-    .map((d, i) => {
-      const title = formatDirectTitle(d, i)
-      const open = i === 0 ? 'open' : ''
-      return `<details ${open}><summary>${escapeHtml(title)}</summary><pre>${escapeHtml(d.text || d.content || '')}</pre></details>`
-    })
-    .join('')
 }
 
 function updateSubqProgress(asst, st) {
@@ -676,15 +747,18 @@ async function submit() {
     bibliography: '',
     sourceItems: [],
     directHtml: '',
+    directs: [],
     intent: null,
     verse: null,
     verses: null,
     queryType: 'verse',
+    topicNotes: null,
     bibleGenerating: false,
     hymnData: null,
     hymnGenerating: false,
     choose: null,
     doneMeta: null,
+    tipOnly: false,
     elapsed: '',
     cost: 0,
     notFoundMsg: '',
@@ -702,6 +776,7 @@ async function submit() {
     question: q,
   }
   messages.value.push(asst)
+  scrollToNewQuestion(uid)
   loading.value = true
   let st = createStreamState()
   const sendTime = Date.now()
@@ -709,13 +784,13 @@ async function submit() {
   let usedTypewriter = false
   const tw = createTypewriter({
     // 对齐 3.0 startTypewriter：经 messages.value[idx] 写 answer/html，触发响应式
+    // 内容增长不自动滚到底（见 computeChatScrollTarget('content_growth')）
     onChar: (text) => {
       const row = messageRowById(asst.id)
       if (!row) return
       row.plain = text
       row.plainDisplay = text
       row.html = renderTypingHtml(text)
-      if (row.intent !== 'bible' && row.intent !== 'hymn') scrollBottom()
       try {
         if (
           typeof localStorage !== 'undefined' &&
@@ -771,12 +846,30 @@ async function submit() {
         }
       }
       if (ev.event === 'direct') {
-        asst.directHtml = renderDirectHtml(st.directs)
+        asst.directs = st.directs
+        if (asst.mapNoteExpanded == null && (st.directs || []).some(isMapNoteDirect)) {
+          asst.mapNoteExpanded = defaultMapNoteExpandedIndices(
+            st.directs,
+            MAP_NOTE_UI.defaultExpandCount,
+          )
+        }
+        asst.directHtml = renderMessageDirectHtml(asst)
+        // 原文直出：以首块 direct 定格耗时（数据读取级）
+        if (!firstTokenReceived && st.directs.some((d) => d && (d.html_zh || d.html_en || d.html))) {
+          firstTokenReceived = true
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
+        }
       }
       if (ev.event === 'verse_data') {
         asst.intent = 'bible'
         asst.bibleGenerating = true
+        // 经文定向无职事流：以 verse_data 定格耗时
+        if (!firstTokenReceived) {
+          firstTokenReceived = true
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
+        }
         const d = st.verseData
+        asst.bibleDisplay = (d && d.display) || null
         if (d && Array.isArray(d.verses)) {
           asst.verses = d.verses
           asst.verse = null
@@ -786,6 +879,15 @@ async function submit() {
           asst.verses = null
           asst.queryType = 'verse'
         }
+      }
+      if (ev.event === 'topic_notes_data') {
+        asst.intent = 'topic_notes'
+        asst.bibleGenerating = false
+        if (!firstTokenReceived) {
+          firstTokenReceived = true
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
+        }
+        asst.topicNotes = st.topicNotesData || ev.data || null
       }
       if (ev.event === 'hymn_data') {
         asst.intent = 'hymn'
@@ -821,10 +923,11 @@ async function submit() {
         // 3.0 若已有 typed answer 则保留；qa4 需用 done.answer 做核对后正文
         applyFinalAnswer(asst, st, ev)
         asst.doneMeta = ev
+        asst.tipOnly = !!(ev && ev.tip_only)
         asst.loading = false
         incrementDailyUsageLocal()
       }
-      if (asst.intent !== 'bible' && asst.intent !== 'hymn') scrollBottom()
+      // 流式事件 / 回答完成：不自动滚到底（computeChatScrollTarget('answer_done') => null）
     })
     refreshDailyUsage()
   } catch (e) {
@@ -842,7 +945,6 @@ async function submit() {
     }
     asst.loading = false
     loading.value = false
-    scrollBottom()
   }
 }
 
@@ -866,8 +968,44 @@ async function vote(m, v) {
   }
 }
 
+function renderMessageDirectHtml(m) {
+  return renderDirectHtml(m.directs, m.currentLang || 'zh', {
+    expandedIndices: m.mapNoteExpanded ?? null,
+    previewMaxHeightPx: MAP_NOTE_UI.previewMaxHeightPx,
+    defaultExpandCount: MAP_NOTE_UI.defaultExpandCount,
+  })
+}
+
+function onDirectClick(e, m) {
+  const btn = e?.target?.closest?.('.map-note-toggle')
+  if (!btn || !m) return
+  e.preventDefault()
+  const card = btn.closest('.map-note-card')
+  const idx = Number(card?.getAttribute('data-map-note-index'))
+  if (!Number.isFinite(idx)) return
+  const base =
+    m.mapNoteExpanded != null
+      ? [...m.mapNoteExpanded]
+      : defaultMapNoteExpandedIndices(m.directs, MAP_NOTE_UI.defaultExpandCount)
+  const set = new Set(base)
+  if (set.has(idx)) set.delete(idx)
+  else set.add(idx)
+  m.mapNoteExpanded = [...set].sort((a, b) => a - b)
+  m.directHtml = renderMessageDirectHtml(m)
+}
+
 async function copyAnswer(m) {
-  const body = displayPlain(m)
+  let body = displayPlain(m)
+  // 话题注解 / reading_json：复制全部篇完整正文（不受折叠影响）
+  if (directHasReadingJsonHtml(m.directs) || (m.directs || []).some(isMapNoteDirect)) {
+    body = directPlainForTts(m.directs, m.currentLang || 'zh')
+  }
+  // 诗歌：标题只一次 + 歌词（后端已去重首行）
+  if (m.intent === 'hymn' && m.hymnData) {
+    const hymnBody = hymnPlainForCopy(m.hymnData, m.currentLang === 'zh_tw' ? 'zh_tw' : 'zh')
+    const ministry = displayPlain(m)
+    body = [hymnBody, ministry].filter((x) => String(x || '').trim()).join('\n\n')
+  }
   const bib = displayBib(m)
   const t = `${body}\n\n${bib}`.trim()
   try {
@@ -881,9 +1019,29 @@ async function copyAnswer(m) {
   }
 }
 
+function showMinistryDisclaimer(m) {
+  return showMinistryDisclaimerFn(m)
+}
+
 /** 与 3.0 switchLang 对齐：繁/英从原始简体出发；回简体不调接口。 */
 async function switchLang(m, lang) {
   try {
+    // 诗歌：简繁本地切换（后端已预转），不发翻译请求
+    if (m.intent === 'hymn' && m.hymnData) {
+      if (lang === m.currentLang) return
+      if (lang === 'en') return
+      stopTTS()
+      m.currentLang = lang
+      return
+    }
+    // reading_json 三语 HTML：本地切换，不请求翻译
+    if (directHasReadingJsonHtml(m.directs)) {
+      if (lang === m.currentLang) return
+      stopTTS()
+      m.currentLang = lang
+      m.directHtml = renderMessageDirectHtml(m)
+      return
+    }
     await switchMessageLang(m, lang, {
       translate: translateAnswer,
       decorateHtml: decorateAnswerHtml,
@@ -892,6 +1050,21 @@ async function switchLang(m, lang) {
   } catch (e) {
     message.error((e && e.message) || '翻译失败')
   }
+}
+
+/** 经文/注解块：有 verse_data 即可显示语言栏（不必有职事 plain）。 */
+function hasBiblePayload(m) {
+  return m?.intent === 'bible' && !!(m.verse || (m.verses && m.verses.length))
+}
+
+/** 底部语言/朗读栏：经文·注解·一般回答·生命读经/节期 direct 三语。 */
+function showLangBar(m) {
+  return showAnswerLangBar(m)
+}
+
+/** 朗读按钮：节期纲目不显示；生命读经与其它题型显示。 */
+function showTtsBtn(m) {
+  return showTtsButton(m)
 }
 
 function ttsState(m) {
@@ -908,6 +1081,7 @@ function ttsIdleLabel(m) {
 }
 
 function ttsTitle(m) {
+  if (messageTtsOverLimit(m)) return TTS_OVER_LIMIT_TIP
   const s = ttsState(m)
   if (s === 'loading') return '生成中…'
   if (s === 'playing') return m.currentLang === 'en' ? 'Pause' : m.currentLang === 'zh_tw' ? '暫停' : '暂停'
@@ -947,10 +1121,7 @@ function stopTtsTick() {
 
 function stopTTS() {
   if (ttsAudio.value) {
-    try {
-      ttsAudio.value.pause()
-      ttsAudio.value.src = ''
-    } catch (_) {}
+    detachTtsAudio(ttsAudio.value)
     ttsAudio.value = null
   }
   ttsMsgId.value = null
@@ -961,6 +1132,7 @@ function stopTTS() {
 }
 
 async function toggleTTS(m) {
+  if (messageTtsOverLimit(m)) return
   if (ttsMsgId.value === m.id && ttsAudio.value) {
     if (ttsPlaying.value) {
       ttsAudio.value.pause()
@@ -976,13 +1148,29 @@ async function toggleTTS(m) {
       return
     }
   }
-  // 与 3.0 一致：简/繁都读简体原文；英文读译文
+  // 生命读经：只读「当前语言」那一份 HTML→纯文本（勿拼三语、勿回落 plain）。
+  // 一般回答：简/繁读简体原文，英文读译文；注解无 plain 时读「经文原文+注解」。
   const lang = m.currentLang || 'zh'
-  const rawText =
-    lang === 'en'
-      ? m.translatedPlain || (m.translatedAnswers && m.translatedAnswers.en && m.translatedAnswers.en.answer) || m.plain || ''
-      : m.plain || m.notFoundMsg || ''
+  let rawText = ''
+  if (directHasReadingJsonHtml(m.directs)) {
+    rawText = directPlainForTts(m.directs, lang)
+  } else {
+    rawText =
+      lang === 'en'
+        ? m.translatedPlain ||
+          (m.translatedAnswers && m.translatedAnswers.en && m.translatedAnswers.en.answer) ||
+          m.plain ||
+          ''
+        : m.plain || m.notFoundMsg || ''
+    if (!String(rawText).trim() && hasBiblePayload(m)) {
+      rawText = bibleVerseAndNotesTtsText(m)
+    }
+    if (!String(rawText).trim() && m.intent === 'topic_notes' && m.topicNotes) {
+      rawText = topicNotesTtsText(m)
+    }
+  }
   if (!String(rawText).trim()) return
+  if (String(rawText).length >= TTS_MAX_CHARS) return
   stopTTS()
   ttsLoadingId.value = m.id
   try {
@@ -1381,11 +1569,38 @@ async function stopAndTranscribe() {
   color: var(--color-text);
   margin-bottom: 12px;
 }
+.topic-notes-header {
+  font-size: 1.05em;
+  font-weight: 600;
+  margin: 0 0 12px;
+  color: var(--color-text);
+}
+.topic-notes-item + .topic-notes-item {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e8e8e8;
+}
+.topic-note-fallback-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.topic-note-fallback-body {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: #444;
+}
 .qa-answer-body :deep(.a-title) {
   font-size: 1.05em;
   font-weight: 700;
   margin: 0 0 12px 0;
   color: var(--color-text);
+  line-height: 1.4;
+}
+.qa-answer-body :deep(.excerpt-title) {
+  font-size: 1.25em;
+  font-weight: 700;
+  margin: 0 0 12px 0;
+  color: var(--color-primary);
   line-height: 1.4;
 }
 .qa-answer-body :deep(.a-sub) {
@@ -1629,6 +1844,12 @@ async function stopAndTranscribe() {
 }
 .qa-tts-btn:hover:not(:disabled) { background: #f5f5f5; }
 .qa-tts-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.qa-tts-overlimit-tip {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #888;
+  align-self: center;
+}
 
 .qa-disclaimer {
   margin-top: 12px;
@@ -1637,6 +1858,194 @@ async function stopAndTranscribe() {
   font-size: 12px;
   color: var(--color-disclaimer);
   font-style: italic;
+}
+
+/*
+ * 生命读经 HTML（v-html）：scoped 不会给注入节点加 data-v-*，
+ * 必须用 :deep()，否则 .life-html / .outline 等全部不生效。
+ * 样式对齐 back_anshifenliang/data/content_view.html（#insert / .outline / .level* / .hanging-indent / .normal-indent）。
+ */
+.direct :deep(details) {
+  margin: 0.4em 0;
+}
+.direct :deep(summary) {
+  cursor: pointer;
+  font-weight: 600;
+}
+.direct :deep(.life-html) {
+  margin-top: 0.5rem;
+  text-align: center;
+  font-size: 1rem;
+  line-height: 1.8;
+  padding: 0.25rem 0.25rem 0.75rem;
+}
+.direct :deep(.life-title) {
+  text-align: center;
+  font-weight: bold;
+  font-size: 1.1rem;
+  margin: 0.4em 0 0.8em;
+}
+.direct :deep(.outline) {
+  text-align: center;
+  font-weight: bold;
+  margin: 0.5em 0;
+}
+.direct :deep(.level0),
+.direct :deep(.level1) {
+  font-weight: bold;
+  text-indent: 0 !important;
+  padding-left: 0 !important;
+}
+.direct :deep(.level2),
+.direct :deep(.level3),
+.direct :deep(.level4),
+.direct :deep(.level5) {
+  text-indent: -2em;
+  padding-left: 3em;
+}
+.direct :deep(.body) {
+  text-align: justify;
+  text-indent: 2em;
+  margin: 0.5em 0;
+}
+.direct :deep(.hanging-indent) {
+  text-align: justify;
+  text-indent: -3em;
+  padding-left: 3em;
+  margin: 0.5em 0;
+}
+.direct :deep(.hanging-indent .dujing-label) {
+  font-weight: bold;
+}
+
+/*
+ * 节期纲目（独立 feast-*）：参考 front_mic/.../ShowMsg.vue 的 ot1/ot2/ot3
+ * ——靠左、悬挂缩进、按层级加深；篇题居中；不复用 .life-html 居中样式。
+ */
+.direct :deep(.feast-html) {
+  margin-top: 0.5rem;
+  text-align: left;
+  font-size: 1rem;
+  line-height: 1.8;
+  padding: 0.25rem 0.25rem 0.75rem;
+}
+.direct :deep(.feast-title) {
+  text-align: center;
+  font-weight: bold;
+  font-size: large;
+  color: #1677ff;
+  margin: 0.4em 0 1em;
+  border-bottom: 1px solid #eee;
+  padding-bottom: 10px;
+}
+/*
+ * 层级缩进约定（A3）：每层 +1em，悬挂缩进对齐本层正文。
+ * level1 壹/贰/叁  2em  bold+large
+ * level2 一/二     3em  normal
+ * level3 1/2       4em  normal
+ * level4 a/b       5em  normal
+ * level5/0 更深    6em  normal
+ * 读经行           3em  不加粗
+ */
+.direct :deep(.feast-outline) {
+  text-align: left;
+  font-weight: normal;
+  margin: 0.35em 0;
+}
+.direct :deep(.feast-level1) {
+  text-indent: -2em;
+  padding-left: 2em;
+  font-size: large;
+  font-weight: bold;
+}
+.direct :deep(.feast-level2) {
+  text-indent: -2em;
+  padding-left: 3em;
+  font-weight: normal;
+}
+.direct :deep(.feast-level3) {
+  text-indent: -1.5em;
+  padding-left: 4em;
+  font-weight: normal;
+}
+.direct :deep(.feast-level4) {
+  text-indent: -1.5em;
+  padding-left: 5em;
+  font-weight: normal;
+}
+.direct :deep(.feast-level5),
+.direct :deep(.feast-level0) {
+  text-indent: -1.5em;
+  padding-left: 6em;
+  font-weight: normal;
+}
+.direct :deep(.feast-dujing) {
+  text-align: left;
+  text-indent: -3em;
+  padding-left: 3em;
+  margin: 0.5em 0 0.8em;
+  font-weight: normal;
+}
+.direct :deep(.reading-en-fallback-note) {
+  color: #8a6d3b;
+  background: #fcf8e3;
+  border: 1px solid #faebcc;
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.direct :deep(.feast-dujing-label) {
+  font-weight: normal;
+}
+/* 真理题库篇题纲目：系列副标题（当前 HTML 已不输出系列行，样式保留兼容） */
+.direct :deep(.map-note-card) {
+  margin: 0.6em 0 1em;
+  border-bottom: 1px solid #eee;
+  padding-bottom: 0.6em;
+}
+.direct :deep(.map-note-summary) {
+  font-weight: 600;
+  margin-bottom: 0.35em;
+  cursor: default;
+}
+.direct :deep(.map-note-card.is-collapsed .map-note-body-clip) {
+  max-height: var(--map-note-preview-max-height, 220px);
+  overflow: hidden;
+  position: relative;
+}
+.direct :deep(.map-note-card.is-collapsed .map-note-body-clip::after) {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3em;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), #fff 90%);
+}
+.direct :deep(.map-note-card.is-expanded .map-note-body-clip) {
+  max-height: none;
+  overflow: visible;
+}
+.direct :deep(.map-note-toggle) {
+  display: inline-block;
+  margin-top: 0.35em;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #3769a5;
+  cursor: pointer;
+  font-size: 0.92em;
+}
+.direct :deep(.map-note-toggle:hover) {
+  text-decoration: underline;
+}
+.direct :deep(.map-note-series) {
+  text-align: center;
+  color: #666;
+  font-size: 0.92rem;
+  margin: 0.2em 0 0.35em;
 }
 
 .qa-footer {

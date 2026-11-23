@@ -207,6 +207,11 @@ class TargetedFetcher:
         feasts: Optional[list[dict[str, Any]]] = None,
         retrieval: Any = None,
         cfg: Optional[dict[str, Any]] = None,
+        life_books: Optional[list[dict[str, Any]]] = None,
+        life_html_dir: Optional[Any] = None,
+        reading_json_dir: Optional[Any] = None,
+        reading_json_supplement_dir: Optional[Any] = None,
+        include_reading_supplement: bool = True,
     ) -> None:
         self.es = es
         self.bible = bible
@@ -214,6 +219,11 @@ class TargetedFetcher:
         self.retrieval = retrieval
         self.cfg = cfg or retrieval_cfg()
         self.max_size = int(params(self.cfg).get("targeted_max_size", 2000))
+        self.life_books = life_books or []
+        self.life_html_dir = life_html_dir
+        self.reading_json_dir = reading_json_dir
+        self.reading_json_supplement_dir = reading_json_supplement_dir
+        self.include_reading_supplement = bool(include_reading_supplement)
 
     async def _fetch(self, logical: str, terms: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional[int]]:
         from retrieval.es_search import hits_total, normalize_hits, run_search_raw
@@ -253,29 +263,90 @@ class TargetedFetcher:
 
     # ---------------- 生命读经 ----------------
     async def life_study(self, book_title: str, message_number: int) -> TargetedResult:
+        """从 reading_json 取整篇；不查 ES、不读 read_life_v2。"""
+        from pathlib import Path
+
+        from retrieval.life_html import book_no_for_life_title, canonical_life_book_title
+        from retrieval.reading_json import ReadingJsonError, load_message
+        from retrieval.reading_render import life_doc_to_block
+
+        canon = canonical_life_book_title(book_title)
+        mn = int(message_number)
         out = TargetedResult(
-            status=OK, kind="生命读经", meta={"book_title": book_title, "message_number": message_number}
+            status=OK,
+            kind="生命读经",
+            meta={
+                "book_title": canon,
+                "message_number": mn,
+                "source": "reading_json",
+            },
         )
-        parts: dict[str, Any] = {}
-        any_found = False
-        statuses: list[str] = []
-        for logical in ("outline_12490", "text_life"):
-            bt = filter_field(logical, "book_title", self.cfg) or "book_title"
-            mn = field_name(logical, "message_number", self.cfg) or "message_number"
-            docs, tot = await self._fetch(logical, {bt: book_title, mn: int(message_number)})
-            docs.sort(key=lambda d: order_value(d, logical, self.cfg))
-            info = self._part_info(docs, tot, logical)
-            parts[logical] = info
-            if docs:
-                any_found = True
-                statuses.append(info["status"])
-            out.blocks.extend(_block(d, logical, self.cfg) for d in docs)
-        out.meta["parts"] = parts
-        if not any_found:
+        bno = book_no_for_life_title(canon)
+        out.meta["book_no"] = int(bno or 0)
+        if bno is None:
             out.status = NOT_FOUND
-            out.meta["missing"] = f"{book_title} 第{message_number}篇"
-        else:
-            out.status = _worst_status(*statuses) if statuses else NOT_FOUND
+            out.meta["missing"] = f"{canon} 第{mn}篇"
+            out.meta["notes"] = ["没有这一篇"]
+            return out
+
+        if self.life_books:
+            from retrieval.life_html import _life_books_index
+
+            row = _life_books_index(self.life_books).get(canon)
+            if row is None:
+                out.status = NOT_FOUND
+                out.meta["missing"] = f"{canon} 第{mn}篇"
+                out.meta["notes"] = ["没有这一篇"]
+                return out
+            mc = int(row.get("message_count") or 0)
+            if mc > 0 and (mn < 1 or mn > mc):
+                out.status = NOT_FOUND
+                out.meta["missing"] = f"{canon} 第{mn}篇"
+                out.meta["notes"] = ["没有这一篇"]
+                return out
+
+        mid = f"life_{int(bno)}-{mn}"
+        out.meta["source_file"] = f"{mid}.json"
+        root = Path(self.reading_json_dir) if self.reading_json_dir else None
+        supp = (
+            Path(self.reading_json_supplement_dir)
+            if self.reading_json_supplement_dir
+            else None
+        )
+        try:
+            doc = load_message(
+                mid,
+                root=root,
+                supplement_dir=supp,
+                include_supplement=self.include_reading_supplement,
+            )
+        except ReadingJsonError as e:
+            # 目录缺失：明确错误；单篇缺失：没有这一篇
+            msg = str(e)
+            out.status = NOT_FOUND
+            out.meta["missing"] = f"{canon} 第{mn}篇"
+            if "目录不存在" in msg or "缺少 feasts" in msg:
+                out.meta["notes"] = [msg]
+            else:
+                out.meta["notes"] = ["没有这一篇"]
+            return out
+        blk = life_doc_to_block(doc)
+        if not (blk.get("html") or blk.get("html_zh")):
+            out.status = NOT_FOUND
+            out.meta["missing"] = f"{canon} 第{mn}篇"
+            out.meta["notes"] = ["没有这一篇"]
+            return out
+        if not blk.get("book_title"):
+            blk["book_title"] = canon
+        out.blocks = [blk]
+        out.meta["parts"] = {
+            "life_html": {
+                "fetched": 1,
+                "blocks": len(doc.get("blocks") or []),
+                "status": OK,
+            }
+        }
+        out.status = OK
         return out
 
     # ---------------- 节期纲目 ----------------
@@ -287,60 +358,93 @@ class TargetedFetcher:
         return None
 
     async def feast(self, year: int, month_code: str, message_number: Optional[int] = None) -> TargetedResult:
-        out = TargetedResult(status=OK, kind="节期纲目", meta={"year": year, "month_code": str(month_code).zfill(2)})
-        name = self.feast_name(year, month_code)
-        if not name:
-            out.status = NOT_FOUND
-            out.meta["missing"] = f"{year} 年 {str(month_code).zfill(2)} 特会不在特会表"
-            return out
-        out.meta["feast_name"] = name
-        logical = "outline_feasts"
-        terms: dict[str, Any] = {(filter_field(logical, "book_title", self.cfg) or "book_title"): name}
-        if message_number is not None:
-            terms[field_name(logical, "message_number", self.cfg) or "message_number"] = int(message_number)
-        docs, tot = await self._fetch(logical, terms)
-        if not docs:
-            out.status = NOT_FOUND
-            out.meta["missing"] = f"{name}" + (f" 第{message_number}篇" if message_number is not None else "")
-            return out
-        mn_field = field_name(logical, "message_number", self.cfg) or "message_number"
-        docs.sort(key=lambda d: (int(d.get(mn_field) or 0), order_value(d, logical, self.cfg)))
+        """从 reading_json 取节期纲目；场次不在数据中 → 如实说明，不回落 ES。"""
+        from pathlib import Path
 
-        per_msg: dict[int, list[dict[str, Any]]] = {}
-        for d in docs:
-            per_msg.setdefault(int(d.get(mn_field) or 0), []).append(d)
+        from retrieval.reading_json import (
+            ReadingJsonError,
+            load_message,
+            resolve_feast_message_id,
+        )
+        from retrieval.reading_render import feast_doc_to_block
 
-        msg_info: dict[str, Any] = {}
-        statuses: list[str] = []
-        for k in sorted(per_msg):
-            group = per_msg[k]
-            # 单篇 hits 未知时用本组长度；整场 hits 只挂在顶层
-            info = self._part_info(group, len(group), logical)
-            # 修正：单篇无法从整场 tot 得 hits；用组内一致的 chunk_total 已够
-            msg_info[str(k)] = {
-                "fetched": info["fetched"],
-                "expected_total": info["expected_total"],
-                "orders_contiguous": info["orders_contiguous"],
-                "orders_base": info["orders_base"],
-                "missing_orders": info["missing_orders"],
-                "extra_orders": info["extra_orders"],
-                "duplicate_orders": info["duplicate_orders"],
-                "chunk_totals": info["chunk_totals"],
-                "orders": info["orders"],
-                "status": info["status"],
+        mc = str(month_code).zfill(2)
+        out = TargetedResult(
+            status=OK,
+            kind="节期纲目",
+            meta={"year": int(year), "month_code": mc, "source": "reading_json"},
+        )
+        name = self.feast_name(year, mc)
+        if name:
+            out.meta["feast_name"] = name
+
+        if message_number is None:
+            out.status = NOT_FOUND
+            out.meta["missing"] = name or f"{year}/{mc}"
+            out.meta["notes"] = ["没有这一篇"]
+            return out
+
+        root = Path(self.reading_json_dir) if self.reading_json_dir else None
+        supp = (
+            Path(self.reading_json_supplement_dir)
+            if self.reading_json_supplement_dir
+            else None
+        )
+        try:
+            mid, err = resolve_feast_message_id(
+                int(year),
+                mc,
+                int(message_number),
+                feast_name=name,
+                root=root,
+                supplement_dir=supp,
+                include_supplement=self.include_reading_supplement,
+            )
+        except ReadingJsonError as e:
+            out.status = NOT_FOUND
+            out.meta["missing"] = name or f"{year}/{mc}"
+            out.meta["notes"] = [str(e)]
+            return out
+
+        if err:
+            out.status = NOT_FOUND
+            out.meta["missing"] = name or f"{year}/{mc}"
+            # 场次缺失 vs 篇号越界
+            if "没有这一场" in err:
+                out.meta["notes"] = ["当前数据中没有这一场"]
+            else:
+                out.meta["notes"] = ["没有这一篇" if "没有这一篇" in err else err]
+            return out
+
+        assert mid is not None
+        try:
+            doc = load_message(
+                mid,
+                root=root,
+                supplement_dir=supp,
+                include_supplement=self.include_reading_supplement,
+            )
+        except ReadingJsonError:
+            out.status = NOT_FOUND
+            out.meta["missing"] = f"{name or mid} 第{message_number}篇"
+            out.meta["notes"] = ["没有这一篇"]
+            return out
+
+        blk = feast_doc_to_block(doc)
+        if name and not blk.get("book_title"):
+            blk["book_title"] = name
+        out.blocks = [blk]
+        out.meta["message_title"] = blk.get("message_title")
+        out.meta["message_number"] = int(message_number)
+        out.meta["conference_code"] = doc.get("conference_code")
+        out.meta["parts"] = {
+            "feast_html": {
+                "fetched": 1,
+                "blocks": len(doc.get("blocks") or []),
+                "status": OK,
             }
-            statuses.append(info["status"])
-
-        out.meta["messages"] = msg_info
-        out.meta["messages_fetched"] = len(per_msg)
-        out.meta["hits_total"] = tot
-        out.meta["expected_message_count"] = None  # feasts.json 无篇数字段
-        out.meta["message_count_note"] = "特会表无每场篇数；仅按索引命中核对是否取全场块"
-        if tot is not None and tot > len(docs):
-            statuses.append(INCOMPLETE)
-            out.meta["truncated"] = True
-        out.blocks = [_block(d, logical, self.cfg) for d in docs]
-        out.status = _worst_status(*statuses) if statuses else OK
+        }
+        out.status = OK
         return out
 
     # ---------------- 诗歌 ----------------
@@ -361,11 +465,14 @@ class TargetedFetcher:
             out.meta["missing"] = f"{series}第{number}首"
             return out
         blk = _block(docs[0], logical, self.cfg)
-        # 供前端 hymn_data / 标题：系列与首数
+        # 供前端 hymn_data / 标题：系列与首数；reference 含中/英/西对照（有则带）
         blk["series"] = series
         blk["hymn_number"] = int(number)
         blk["name"] = docs[0].get("name") or blk.get("book_title")
         blk["title"] = docs[0].get("title") or blk.get("message_title")
+        ref = docs[0].get("reference")
+        if ref:
+            blk["reference"] = str(ref)
         out.blocks = [blk]
         return out
 
@@ -537,25 +644,122 @@ class TargetedFetcher:
         return out
 
     # ---------------- 注解 ----------------
+    async def notes_by_topic(
+        self,
+        topic: str,
+        *,
+        book_no: Optional[int] = None,
+    ) -> TargetedResult:
+        """话题注解：map_note 篇题匹配 → 整篇纲目 HTML（见 retrieval.topic_notes）。
+
+        book_no 本版忽略（带书卷限定的问句不进本路径）。
+        """
+        _ = book_no
+        out = TargetedResult(
+            status=OK,
+            kind="注解",
+            meta={"mode": "by_title", "topic": topic},
+        )
+        from retrieval.topic_notes import get_catalog, search_topic_notes
+
+        if get_catalog() is None and self.es is None:
+            # 仍可走 map_note_json；仅当目录也未就绪时由 search 返回 tip
+            pass
+        res = await search_topic_notes(
+            self.es,
+            topic,
+            bible=self.bible,
+            cfg=self.cfg,
+        )
+        out.meta.update(res.get("meta") or {})
+        out.meta["match_mode"] = res.get("mode") or out.meta.get("match_mode")
+        if res.get("tip"):
+            out.meta["tip"] = res["tip"]
+        for b in res.get("blocks") or []:
+            if isinstance(b, dict):
+                out.blocks.append(b)
+        mode = res.get("mode")
+        if mode in {"hit", "exact"} and out.blocks:
+            out.status = OK
+        elif mode == "error":
+            out.status = NOT_SUPPORTED
+            out.meta["tip_only"] = True
+        else:
+            # none：无匹配 tip_only，不列相近篇题
+            out.status = NOT_FOUND
+            out.meta["tip_only"] = True
+        return out
+
     def footnotes_for(self, ref: Any) -> TargetedResult:
+        """仅 bible_data 按节取注解。整章/范围过大时用 scripture_caps。"""
         out = TargetedResult(status=OK, kind="注解", meta={"ref": ref.label(), "mode": "by_verse"})
         if self.bible is None:
             out.status = NOT_SUPPORTED
             out.meta["reason"] = "未加载 bible_data"
             return out
-        if ref.kind != "verse_range":
+        max_chapters, max_verses = scripture_caps()
+        pairs: list[tuple[int, int]] = []  # (chapter, verse)
+        kind = getattr(ref, "kind", None) or ""
+        b = int(getattr(ref, "book_no", 0) or 0)
+        if kind == KIND_VERSE:
+            ch = int(ref.chapter)
+            vs = int(ref.v_start or 0)
+            ve = int(ref.v_end or vs or 0)
+            if vs == 0 and ve == 0:
+                for row in self.bible.get_chapter(b, ch):
+                    pairs.append((ch, int(row["verse"])))
+            else:
+                for v in range(min(vs, ve), max(vs, ve) + 1):
+                    pairs.append((ch, v))
+        elif kind == KIND_CHAPTER:
+            ch = int(ref.chapter)
+            for row in self.bible.get_chapter(b, ch):
+                pairs.append((ch, int(row["verse"])))
+        elif kind == KIND_CHAPTER_RANGE:
+            c1 = int(ref.chapter)
+            c2 = int(getattr(ref, "end_chapter", c1) or c1)
+            requested_ch = abs(c2 - c1) + 1
+            if requested_ch > max_chapters:
+                out.meta["truncated"] = True
+                out.meta["requested_chapters"] = requested_ch
+                out.meta["returned_chapters"] = max_chapters
+                c2 = c1 + max_chapters - 1 if c2 >= c1 else c1 - max_chapters + 1
+            for c in range(min(c1, c2), max(c1, c2) + 1):
+                for row in self.bible.get_chapter(b, c):
+                    pairs.append((c, int(row["verse"])))
+        elif kind == KIND_CROSS:
+            rows = self.bible.get_cross(
+                b,
+                int(ref.chapter),
+                int(ref.v_start or 1),
+                int(getattr(ref, "end_chapter", ref.chapter) or ref.chapter),
+                int(ref.v_end or 1),
+            )
+            for row in rows:
+                pairs.append((int(row["chapter"]), int(row["verse"])))
+        else:
             out.status = NOT_SUPPORTED
-            out.meta["reason"] = "按经节取注解只支持节或节范围"
+            out.meta["reason"] = "按经节取注解不支持该书卷总览"
             return out
-        for v in range(ref.v_start, ref.v_end + 1):
-            for i, fn in enumerate(self.bible.footnotes(ref.book_no, ref.chapter, v)):
+
+        requested = len(pairs)
+        if requested > max_verses:
+            pairs = pairs[:max_verses]
+            out.meta["truncated"] = True
+            out.meta["requested_verses"] = requested
+            out.meta["returned_verses"] = len(pairs)
+
+        for ch, v in pairs:
+            for i, fn in enumerate(self.bible.footnotes(b, ch, v)):
                 out.blocks.append(
                     {
                         "index": "bible_data",
-                        "order": v * 1000 + int(fn.get("num") or i),
+                        "order": ch * 100000 + v * 1000 + int(fn.get("num") or i),
+                        "chapter": ch,
                         "verse": v,
                         "note_no": fn.get("num"),
                         "text": fn.get("zh") or "",
+                        "text_en": fn.get("en") or "",
                     }
                 )
         out.blocks.sort(key=lambda b: b["order"])
@@ -564,31 +768,3 @@ class TargetedFetcher:
             out.meta["missing"] = f"{ref.label()} 无脚注"
         return out
 
-    async def notes_by_topic(self, query: str) -> TargetedResult:
-        out = TargetedResult(
-            status=OK,
-            kind="注解",
-            meta={"mode": "by_topic", "coverage_note": "map_note 只覆盖约 48% 的主题，未找到不代表没有注解"},
-        )
-        if self.retrieval is None:
-            out.status = NOT_SUPPORTED
-            out.meta["reason"] = "未配置检索服务"
-            return out
-        from retrieval.types import SubQuestionSpec
-
-        res = await self.retrieval.retrieve(SubQuestionSpec(query=query, scope_override=["map_note"]))
-        for i, p in enumerate(res.passages):
-            out.blocks.append(
-                {
-                    "index": "map_note",
-                    "order": i,
-                    "book_title": p.book_title,
-                    "message_title": p.message_title,
-                    "source_zh": p.location.get("source_zh"),
-                    "source_en": p.location.get("source_en"),
-                    "text": p.text,
-                }
-            )
-        if not out.blocks:
-            out.status = NOT_FOUND
-        return out

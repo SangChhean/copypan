@@ -94,10 +94,60 @@ def _locator_ok(plan: Plan, deps: Any) -> tuple[bool, str]:
     return True, ""
 
 
+def _coerce_topic_notes_plan(plan: Plan, raw: dict[str, Any]) -> Plan:
+    """模型题型「话题注解」→ 注解 + locator.note_topic（同一套篇题匹配）。"""
+    if plan.main_type != "话题注解" and str(raw.get("main_type") or "") != "话题注解":
+        return plan
+    topic = ""
+    loc = plan.locator
+    if loc and getattr(loc, "note_topic", None):
+        topic = str(loc.note_topic or "").strip()
+    if not topic and isinstance(raw.get("locator"), dict):
+        topic = str((raw.get("locator") or {}).get("note_topic") or "").strip()
+    if not topic:
+        topic = str(raw.get("topic") or raw.get("话题词") or "").strip()
+    if not topic:
+        plan.main_type = QType.默认.value
+        plan.locator = None
+        plan.degraded = True
+        plan.understanding = (
+            (plan.understanding + "；" if plan.understanding else "")
+            + "话题注解缺少话题词，按一般问题处理。"
+        )
+        return plan
+    from retrieval.topic_notes import clean_topic
+
+    topic = clean_topic(topic) or topic
+    if not topic:
+        plan.main_type = QType.默认.value
+        plan.locator = None
+        plan.degraded = True
+        plan.understanding = (
+            (plan.understanding + "；" if plan.understanding else "")
+            + "话题注解缺少话题词，按一般问题处理。"
+        )
+        return plan
+    plan.main_type = QType.注解.value
+    plan.source = plan.source or "model"
+    plan.complex = False
+    plan.locator = Locator(note_topic=topic)
+    plan.subquestions = [SubQuestion(text=plan.subquestions[0].text if plan.subquestions else topic, qtype=QType.注解.value)] if plan.subquestions else [
+        SubQuestion(text=topic, qtype=QType.注解.value)
+    ]
+    # 标记来源便于追踪（仍走注解定向）
+    if plan.source == "model":
+        plan.source = "topic_notes_model"
+    plan.understanding = f"问「{topic}」相关的注解"
+    return plan
+
+
 def postprocess(raw: dict[str, Any], question: str, deps: Any) -> Plan:
+    # 先保留 raw 中的「话题注解」，避免 validator 之外丢失话题词
+    raw = dict(raw or {})
     plan = Plan.model_validate(raw)
     if not plan.source:
         plan.source = "model"
+    plan = _coerce_topic_notes_plan(plan, raw)
     maxn = int(deps.cfg.get("max_subquestions", 4))
     if not plan.subquestions:
         plan.subquestions = [SubQuestion(text=question, qtype=plan.main_type)]
@@ -222,67 +272,88 @@ async def _run_llm(ctx: RequestContext, deps: Any) -> Plan:
     return plan
 
 
+def commit_rule_outcome(ctx: RequestContext, deps: Any, outcome: Any) -> Plan:
+    """把规则层结果写入 ctx 并返回 Plan（不调模型）。"""
+    ctx.rule_hits = list(outcome.rule_hits)
+    if outcome.lyrics_status:
+        ctx.lyrics_status = outcome.lyrics_status
+    if outcome.early_done:
+        ctx.rule_early_done = True
+        ctx.awaiting_choice = bool(outcome.awaiting_choice)
+        ctx.answer.text = outcome.answer_text
+        ctx.answer.awaiting_choice = bool(outcome.awaiting_choice)
+        ctx.answer.lyrics_status = outcome.lyrics_status
+        ctx.answer.choose_candidates = list(outcome.choose_candidates)
+        ctx.answer.premise_note = (outcome.plan.understanding if outcome.plan else "") or ""
+        plan = outcome.plan or Plan(
+            main_type=QType.默认.value,
+            source="lyrics_rule",
+            subquestions=[SubQuestion(text=ctx.question_orig or ctx.question, qtype=QType.默认.value)],
+        )
+        ctx.record(
+            3,
+            main_type=plan.main_type,
+            source=plan.source,
+            skip_llm=True,
+            early_done=True,
+            lyrics_status=outcome.lyrics_status,
+            rule_hits=ctx.rule_hits,
+            complex=False,
+            n_subquestions=len(plan.subquestions),
+            degraded=plan.degraded,
+        )
+        return plan
+    plan = outcome.plan
+    if plan.main_type in TARGETED_TYPES and plan.main_type == "诗歌":
+        ok, why = _locator_ok(plan, deps)
+        if not ok and not any(
+            not r.get("exists", True) or r.get("series") == "child" for r in (plan.hymn_refs or [])
+        ):
+            plan.main_type = QType.默认.value
+            plan.locator = None
+            plan.hymn_refs = []
+            plan.degraded = True
+            plan.understanding = (
+                (plan.understanding + "；" if plan.understanding else "") + f"定位核对不过（{why}）"
+            )
+            ctx.degrade("step3:locator")
+    ctx.record(
+        3,
+        main_type=plan.main_type,
+        source=plan.source,
+        skip_llm=True,
+        rule_hits=ctx.rule_hits,
+        complex=plan.complex,
+        n_subquestions=len(plan.subquestions),
+        sensitive=plan.sensitive,
+        degraded=plan.degraded,
+        lyrics_status=ctx.lyrics_status,
+    )
+    return plan
+
+
+def try_rule_short_circuit(ctx: RequestContext, deps: Any) -> Optional[Plan]:
+    """对原问先跑规则：early_done / skip_llm 则短路（供编排在 step2 前跳过一切模型）。"""
+    cfg = deps.cfg or {}
+    if not bool(cfg.get("rule_preplan_enabled", True)):
+        return None
+    q = ctx.question_orig or ctx.question
+    outcome = apply_rule_plan(q, ctx.question_orig, deps, bible=deps.bible)
+    if outcome.early_done or (outcome.skip_llm and outcome.plan is not None):
+        ctx.question = q
+        return commit_rule_outcome(ctx, deps, outcome)
+    return None
+
+
 async def run(ctx: RequestContext, deps: Any) -> Plan:
     cfg = deps.cfg or {}
     enabled = bool(cfg.get("rule_preplan_enabled", True))
 
     if enabled:
         outcome = apply_rule_plan(ctx.question, ctx.question_orig, deps, bible=deps.bible)
+        if outcome.early_done or (outcome.skip_llm and outcome.plan is not None):
+            return commit_rule_outcome(ctx, deps, outcome)
         ctx.rule_hits = list(outcome.rule_hits)
-        if outcome.lyrics_status:
-            ctx.lyrics_status = outcome.lyrics_status
-        if outcome.early_done:
-            ctx.rule_early_done = True
-            ctx.awaiting_choice = bool(outcome.awaiting_choice)
-            ctx.answer.text = outcome.answer_text
-            ctx.answer.awaiting_choice = bool(outcome.awaiting_choice)
-            ctx.answer.lyrics_status = outcome.lyrics_status
-            ctx.answer.choose_candidates = list(outcome.choose_candidates)
-            ctx.answer.premise_note = (outcome.plan.understanding if outcome.plan else "") or ""
-            plan = outcome.plan or Plan(
-                main_type=QType.默认.value,
-                source="lyrics_rule",
-                subquestions=[SubQuestion(text=ctx.question_orig or ctx.question, qtype=QType.默认.value)],
-            )
-            ctx.record(
-                3,
-                main_type=plan.main_type,
-                source=plan.source,
-                skip_llm=True,
-                early_done=True,
-                lyrics_status=outcome.lyrics_status,
-                rule_hits=ctx.rule_hits,
-                complex=False,
-                n_subquestions=len(plan.subquestions),
-                degraded=plan.degraded,
-            )
-            return plan
-        if outcome.skip_llm and outcome.plan is not None:
-            plan = outcome.plan
-            # 规则诗歌仍做 catalog 核对（儿童/不存在留给 step6 文案）
-            if plan.main_type in TARGETED_TYPES and plan.main_type == "诗歌":
-                ok, why = _locator_ok(plan, deps)
-                if not ok and not any(not r.get("exists", True) or r.get("series") == "child" for r in (plan.hymn_refs or [])):
-                    # 仅当「声称存在却核对不过」才降级
-                    plan.main_type = QType.默认.value
-                    plan.locator = None
-                    plan.hymn_refs = []
-                    plan.degraded = True
-                    plan.understanding = (plan.understanding + "；" if plan.understanding else "") + f"定位核对不过（{why}）"
-                    ctx.degrade("step3:locator")
-            ctx.record(
-                3,
-                main_type=plan.main_type,
-                source=plan.source,
-                skip_llm=True,
-                rule_hits=ctx.rule_hits,
-                complex=plan.complex,
-                n_subquestions=len(plan.subquestions),
-                sensitive=plan.sensitive,
-                degraded=plan.degraded,
-                lyrics_status=ctx.lyrics_status,
-            )
-            return plan
         # 有 rule_hits 但未短路：继续模型
         ctx.record(3, rule_hits=ctx.rule_hits, rule_short_circuit=False)
 

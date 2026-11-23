@@ -1,6 +1,6 @@
 /**
  * qa4 SSE / 事件流状态机（纯函数，便于 vitest）。
- * 事件：step / plan / token / direct / verse_data / hymn_data / choose / done / error / heartbeat
+ * 事件：step / plan / token / direct / verse_data / topic_notes_data / hymn_data / choose / done / error / heartbeat
  *
  * 契约：done 正文在后端字段 `answer`（含引文核对后的〔未核实〕）；
  * 前端兼容 `answer_text` 别名。
@@ -15,6 +15,7 @@ export function createStreamState() {
     invalidated: false,
     directs: [],
     verseData: null,
+    topicNotesData: null,
     hymnData: null,
     choose: null,
     done: null,
@@ -49,6 +50,8 @@ export function applyEvent(state, ev) {
   } else if (type === 'verse_data') {
     // 3.0 同形：单节对象，或 {verses, query_type}
     next.verseData = ev.data !== undefined ? ev.data : ev
+  } else if (type === 'topic_notes_data') {
+    next.topicNotesData = ev.data !== undefined ? ev.data : ev
   } else if (type === 'hymn_data') {
     next.hymnData = ev.data !== undefined ? ev.data : ev
   } else if (type === 'choose') {
@@ -155,6 +158,9 @@ function decorateInline(chunk) {
     .replace(/〔未核实〕/g, '<mark class="unverified">〔未核实〕</mark>')
 }
 
+/** 摘录专用标题（简/繁）；英译侧由后端 mask 保原行。 */
+const EXCERPT_TITLE_TEXTS = new Set(['重点原文摘录', '重點原文摘錄'])
+
 /** 对正文做朴素 HTML 标记（非 Markdown）。「## 」「### 」行转标题；半行不报错。 */
 export function decorateAnswerHtml(body) {
   const lines = String(body || '').split(/\r?\n/)
@@ -164,6 +170,10 @@ export function decorateAnswerHtml(body) {
         return `<div class="a-sub">${decorateInline(line.slice(4))}</div>`
       }
       if (line.startsWith('## ')) {
+        const title = line.slice(3).trim()
+        if (EXCERPT_TITLE_TEXTS.has(title)) {
+          return `<div class="excerpt-title">${decorateInline(title)}</div>`
+        }
         return `<div class="a-title">${decorateInline(line.slice(3))}</div>`
       }
       return decorateInline(line)
@@ -179,9 +189,23 @@ export function chooseFollowupQuestion(cand) {
   return `诗歌第${n}首`
 }
 
+/** 去掉「第N篇」前缀（话题注解折叠头用）。 */
+function stripMessagePrefix(title) {
+  return String(title || '')
+    .replace(/^第[一二三四五六七八九十百千〇零○\d]+篇[　\s]*/, '')
+    .trim()
+}
+
 /** direct 块出处标题（meta 内字段）。 */
 export function formatDirectTitle(ev, blockIndex = 0) {
   const meta = (ev && (ev.meta || ev)) || {}
+  const idx = String(meta.index || '')
+  const src = String(meta.source || '')
+  // 话题注解：折叠头只写篇题本身（无系列名、无「第N篇」）
+  if (idx === 'map_note_html' || src === 'map_note' || src === 'map_note_json') {
+    const disp = meta.display_title || stripMessagePrefix(meta.message_title || meta.title || '')
+    if (disp) return String(disp)
+  }
   const ref = meta.ref || meta.scripture || meta.label
   const book = meta.book_title || meta.name
   const msg = meta.message_title || meta.title
@@ -196,6 +220,337 @@ export function formatDirectTitle(ev, blockIndex = 0) {
   if (book) return String(book)
   if (msg) return String(msg)
   return `块 ${blockIndex + 1}`
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/** 从 direct 事件按语言取 HTML（reading_json 三语；缺则回退 html）。 */
+export function pickDirectHtml(d, lang = 'zh') {
+  if (!d) return ''
+  if (lang === 'en' && d.html_en) return d.html_en
+  if (lang === 'zh_tw' && d.html_zh_tw) return d.html_zh_tw
+  if (d.html_zh) return d.html_zh
+  return d.html || ''
+}
+
+/** 与 3.0 TTSRequest 文本上限一致（前端置灰用；不改后端上限）。 */
+export const TTS_MAX_CHARS = 10000
+export const TTS_OVER_LIMIT_TIP = '篇幅过长，暂不支持朗读'
+
+export function directHasReadingJsonHtml(directs) {
+  return (directs || []).some((d) => !!(d && (d.html_zh || d.html_en || d.html_zh_tw)))
+}
+
+function _directMetaIndex(d) {
+  return String((d && d.meta && d.meta.index) || d?.index || '')
+}
+
+/** 节期纲目 reading_json direct（不显示朗读）。 */
+export function directIsFeastHtml(directs) {
+  return (directs || []).some((d) => {
+    if (!d) return false
+    const idx = _directMetaIndex(d)
+    const src = String((d.meta && d.meta.source) || '')
+    return (
+      idx === 'feast_html' ||
+      idx === 'map_note_html' ||
+      src === 'outline_feasts' ||
+      src === 'outline_feasts_html' ||
+      src === 'map_note' ||
+      src === 'map_note_json' ||
+      (src === 'reading_json' && idx === 'feast_html')
+    )
+  })
+}
+
+/** 生命读经 reading_json direct（保留朗读）。 */
+export function directIsLifeHtml(directs) {
+  return (directs || []).some((d) => {
+    if (!d) return false
+    const idx = _directMetaIndex(d)
+    return (
+      idx === 'life_html' ||
+      idx === 'life' ||
+      (d.meta && d.meta.book_no != null && idx !== 'feast_html')
+    )
+  })
+}
+
+/**
+ * 提示型回答（仅提示文案、无正文）：不显示三语栏与朗读。
+ * 依据：notFoundMsg / done.tip_only / tipOnly / 多选 choose。
+ */
+export function isTipOnlyAnswer(m) {
+  if (!m) return true
+  if (m.notFoundMsg) return true
+  if (m.tipOnly === true) return true
+  if (m.doneMeta && m.doneMeta.tip_only === true) return true
+  if (m.choose) return true
+  return false
+}
+
+/**
+ * 答案底部语言栏：由 availableAnswerLangs 决定（诗歌仅简繁等）。
+ * 提示型一律不显示。
+ */
+export function showAnswerLangBar(m) {
+  if (!m || isTipOnlyAnswer(m)) return false
+  // 延迟 import 避免循环：hymnUi → 不依赖 streamState 的 tip 判断时由调用方传入
+  // 这里内联诗歌/内容条件，与 hymnUi.availableAnswerLangs 保持一致
+  if (m.intent === 'hymn') {
+    const hymns = m.hymnData && m.hymnData.hymns
+    return !!(Array.isArray(hymns) && hymns.some((h) => h && String(h.text || h.text_zh_tw || '').trim()))
+  }
+  if (String(m.plain || '').trim()) return true
+  if (m.intent === 'bible' && !!(m.verse || (m.verses && m.verses.length))) return true
+  if (m.intent === 'topic_notes' && m.topicNotes && (m.topicNotes.items || []).length) return true
+  if (directHasReadingJsonHtml(m.directs)) return true
+  if ((m.directs || []).some((d) => _directMetaIndex(d) === 'map_note_html')) return true
+  return false
+}
+
+/**
+ * 朗读按钮：诗歌不显示；节期纲目 direct 不显示；生命读经显示；其它随语言栏。
+ * 提示型一律不显示。
+ */
+export function showTtsButton(m) {
+  if (!m || isTipOnlyAnswer(m)) return false
+  if (m.intent === 'hymn') return false
+  if (directHasReadingJsonHtml(m.directs)) {
+    if (directIsFeastHtml(m.directs)) return false
+    return true
+  }
+  return showAnswerLangBar(m)
+}
+
+/**
+ * 页脚「「」内为职事信息原文…」：仅当回答正文确实含「」职事引用时显示。
+ * 经文/注解/生命读经/节期/话题注解/纯诗歌等定向块无衔接语时不显示。
+ */
+export function showMinistryDisclaimer(m) {
+  if (!m || m.loading || m.error) return false
+  if (isTipOnlyAnswer(m)) return false
+  if (m.bibleDisplay && m.bibleDisplay.hide_ministry && !String(m.plain || '').trim()) return false
+  const plain = String(m.plainDisplay || m.plain || '').trim()
+  if (!plain) return false
+  return plain.includes('「') && plain.includes('」')
+}
+
+/** 回答页脚「详情」入口：界面暂时隐藏（不删后端字段与详情相关代码）。 */
+export function showAnswerDetailLink(_m) {
+  return false
+}
+
+export function ttsTextOverLimit(text) {
+  // MiniMax 要求「少于 10000」：恰好 TTS_MAX_CHARS 也拒，故 ≥ 置灰
+  return String(text || '').length >= TTS_MAX_CHARS
+}
+
+/**
+ * 经文/注解朗读：当前语言的经文原文 + 注解（无 plain 时的回退）。
+ * 与 BibleMessage 字段一致：text_gb / text_big5 / text_en；zh / zh_big5 / en。
+ */
+export function bibleVerseAndNotesTtsText(m) {
+  if (!m) return ''
+  const lang = m.currentLang || 'zh'
+  const textKey = lang === 'en' ? 'text_en' : lang === 'zh_tw' ? 'text_big5' : 'text_gb'
+  const fnKey = lang === 'en' ? 'en' : lang === 'zh_tw' ? 'zh_big5' : 'zh'
+  const rows = m.verse ? [m.verse] : m.verses || []
+  const parts = []
+  for (const v of rows) {
+    if (!v) continue
+    const vt = String(v[textKey] || v.text_gb || '').trim()
+    if (vt) parts.push(vt)
+    for (const fn of v.footnotes || []) {
+      const t = String(fn?.[fnKey] || fn?.zh || '').trim()
+      if (!t) continue
+      if (lang === 'en') parts.push(t)
+      else parts.push(`注${fn.num != null ? fn.num : ''} ${t}`.trim())
+    }
+  }
+  return parts.join('\n')
+}
+
+/** 当前消息拟送朗读的纯文字（与 Qa4Page.toggleTTS 取文一致）。 */
+export function ttsPlainForMessage(m) {
+  if (!m) return ''
+  const lang = m.currentLang || 'zh'
+  if (directHasReadingJsonHtml(m.directs)) {
+    return directPlainForTts(m.directs, lang)
+  }
+  let raw = ''
+  if (lang === 'en') {
+    raw =
+      m.translatedPlain ||
+      (m.translatedAnswers && m.translatedAnswers.en && m.translatedAnswers.en.answer) ||
+      m.plain ||
+      ''
+  } else {
+    raw = m.plain || m.notFoundMsg || ''
+  }
+  if (
+    !String(raw).trim() &&
+    m.intent === 'bible' &&
+    !!(m.verse || (m.verses && m.verses.length))
+  ) {
+    return bibleVerseAndNotesTtsText(m)
+  }
+  if (!String(raw).trim() && m.intent === 'topic_notes' && m.topicNotes) {
+    return topicNotesTtsText(m)
+  }
+  return raw
+}
+
+/** 话题注解朗读：header + 各条经文/注解或 fallback 中文摘录。 */
+export function topicNotesTtsText(m) {
+  const tn = m?.topicNotes
+  if (!tn) return ''
+  const parts = []
+  if (tn.header) parts.push(String(tn.header))
+  for (const it of tn.items || []) {
+    if (it?.verse) {
+      parts.push(
+        bibleVerseAndNotesTtsText({
+          currentLang: m.currentLang,
+          verse: it.verse,
+        }),
+      )
+    } else if (it?.fallback) {
+      const fb = it.fallback
+      const head = [fb.source_zh, fb.book_title, fb.message_title].filter(Boolean).join(' ')
+      if (head) parts.push(head)
+      if (fb.text) parts.push(String(fb.text))
+    }
+  }
+  return parts.filter(Boolean).join('\n')
+}
+
+export function messageTtsOverLimit(m) {
+  return ttsTextOverLimit(ttsPlainForMessage(m))
+}
+
+/**
+ * 静默拆除 Audio：清 onerror/onended 后再 pause/清空 src，
+ * 避免切换语言等主动中断被当成「播放失败」。
+ */
+export function detachTtsAudio(audio) {
+  if (!audio) return
+  try {
+    audio.onerror = null
+    audio.onended = null
+    audio.pause()
+    audio.removeAttribute('src')
+    audio.src = ''
+    if (typeof audio.load === 'function') audio.load()
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+/** HTML → 朗读用纯文本（去标签，保留换行；不引入新 TTS 机制）。 */
+export function htmlToPlainText(html) {
+  let s = String(html || '')
+  s = s.replace(/<script[\s\S]*?<\/script>/gi, '')
+  s = s.replace(/<style[\s\S]*?<\/style>/gi, '')
+  s = s.replace(/<br\s*\/?>/gi, '\n')
+  s = s.replace(/<\/(p|div|h[1-6]|li|tr|details|summary|blockquote)>/gi, '\n')
+  s = s.replace(/<[^>]+>/g, '')
+  s = s
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+  return s
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** 从 direct 三语 HTML 取「当前语言」纯文本（供朗读；不拼其它语言）。 */
+export function directPlainForTts(directs, lang = 'zh') {
+  const parts = []
+  for (const d of directs || []) {
+    if (!d) continue
+    const html = pickDirectHtml(d, lang)
+    const t = htmlToPlainText(html)
+    if (t) parts.push(t)
+  }
+  return parts.join('\n\n').trim()
+}
+
+/** 话题注解预览折叠（前端配置）。 */
+export const MAP_NOTE_UI = {
+  /** 折叠时正文可视高度（约 10 行） */
+  previewMaxHeightPx: 220,
+  /** 默认展开前几篇（按匹配度；0=全部默认折叠，仅预览） */
+  defaultExpandCount: 0,
+  expandLabel: '展开全文',
+  collapseLabel: '收起',
+}
+
+export function isMapNoteDirect(d) {
+  if (!d) return false
+  const idx = _directMetaIndex(d)
+  const src = String((d.meta && d.meta.source) || d.source || '')
+  return idx === 'map_note_html' || src === 'map_note' || src === 'map_note_json'
+}
+
+export function defaultMapNoteExpandedIndices(directs, expandCount = MAP_NOTE_UI.defaultExpandCount) {
+  const n = Math.min(Math.max(0, Number(expandCount) || 0), (directs || []).length)
+  return Array.from({ length: n }, (_, i) => i)
+}
+
+/**
+ * 渲染 direct 折叠块。
+ * 含 html（生命读经白名单 HTML）时整块放入，默认展开；否则 <pre> 纯文本。
+ * 话题注解 map_note：高度预览 + 展开/收起；全文始终在 DOM，三语切换只换 HTML。
+ * @param {string} [lang='zh'] 简体/繁體/English
+ * @param {{ expandedIndices?: number[]|null, previewMaxHeightPx?: number, defaultExpandCount?: number }} [opts]
+ */
+export function renderDirectHtml(directs, lang = 'zh', opts = {}) {
+  const expandCount =
+    opts.defaultExpandCount != null ? opts.defaultExpandCount : MAP_NOTE_UI.defaultExpandCount
+  const previewH =
+    opts.previewMaxHeightPx != null ? opts.previewMaxHeightPx : MAP_NOTE_UI.previewMaxHeightPx
+  const expanded =
+    opts.expandedIndices != null
+      ? new Set(opts.expandedIndices)
+      : new Set(defaultMapNoteExpandedIndices(directs, expandCount))
+  return (directs || [])
+    .map((d, i) => {
+      const title = formatDirectTitle(d, i)
+      const html = pickDirectHtml(d, lang)
+      const isHtml =
+        !!html ||
+        (d && d.meta && (d.meta.content_type === 'html' || d.meta.source === 'html' || d.meta.source === 'reading_json'))
+      const isMapNote = isMapNoteDirect(d)
+      const isFeast = directIsFeastHtml([d])
+      const bodyInner = html
+        ? `<div class="${isFeast || isMapNote ? 'feast-html' : 'life-html'}">${html}</div>`
+        : `<pre>${escapeHtml((d && (d.text || d.content)) || '')}</pre>`
+      if (isMapNote && isHtml) {
+        const open = expanded.has(i)
+        const cls = open ? 'map-note-card is-expanded' : 'map-note-card is-collapsed'
+        const label = open ? MAP_NOTE_UI.collapseLabel : MAP_NOTE_UI.expandLabel
+        return (
+          `<div class="${cls}" data-map-note-index="${i}" style="--map-note-preview-max-height:${previewH}px">` +
+          `<div class="map-note-summary">${escapeHtml(title)}</div>` +
+          `<div class="map-note-body-clip">${bodyInner}</div>` +
+          `<button type="button" class="map-note-toggle">${escapeHtml(label)}</button>` +
+          `</div>`
+        )
+      }
+      const open = isHtml || i === 0 ? 'open' : ''
+      return `<details ${open}><summary>${escapeHtml(title)}</summary>${bodyInner}</details>`
+    })
+    .join('')
 }
 
 export function formatNotFoundMessage(done, plainText = '') {

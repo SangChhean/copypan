@@ -4,9 +4,14 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 os.environ.setdefault("QA4_LLM_MODE", "fake")
 os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
@@ -82,6 +87,28 @@ class TestDevFakeStreamContract(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(directs)
             meta = directs[0].get("meta") or {}
             self.assertTrue(meta.get("ref") or meta.get("book_title"))
+
+    async def test_life_study_from_html(self):
+        """生命读经定向读 reading_json；以弗所书第2篇一篇一块（三语 HTML）。"""
+        from retrieval.targeted import NOT_FOUND, TargetedFetcher
+
+        settings = getattr(self.deps, "settings", None)
+        reading_dir = getattr(settings, "reading_json_dir", None)
+        r = await TargetedFetcher(
+            None,
+            bible=getattr(self.deps, "bible", None),
+            feasts=list(getattr(self.deps, "feasts", None) or []),
+            retrieval=getattr(self.deps, "retrieval", None),
+            life_books=list(getattr(self.deps, "life_books", None) or []),
+            reading_json_dir=reading_dir,
+        ).life_study("以弗所书生命读经", 2)
+        self.assertNotEqual(r.status, NOT_FOUND)
+        self.assertEqual(len(r.blocks), 1)
+        self.assertEqual(r.blocks[0]["index"], "life_html")
+        self.assertTrue(r.blocks[0].get("html") or r.blocks[0].get("html_zh"))
+        self.assertEqual(r.meta.get("source"), "reading_json")
+        self.assertTrue(r.blocks[0].get("html_en"))
+        self.assertTrue(r.blocks[0].get("html_zh_tw"))
 
     async def test_hymn_seeded_hymn_data_or_direct(self):
         """诗歌优先 hymn_data；无载荷时仍可回退 direct。"""

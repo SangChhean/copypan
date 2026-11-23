@@ -268,7 +268,16 @@ def build_deps(
     feasts = _read_json(Path(settings.lookup_dir) / "feasts.json", [])
     hymn_series = _read_json(Path(settings.lookup_dir) / "hymn_series.json", {})
     life_books = _read_json(Path(settings.lookup_dir) / "life_books.json", [])
-    targeted = TargetedFetcher(es_for_targeted, bible=bible, feasts=feasts, retrieval=retrieval)
+    targeted = TargetedFetcher(
+        es_for_targeted,
+        bible=bible,
+        feasts=feasts,
+        retrieval=retrieval,
+        life_books=life_books,
+        life_html_dir=getattr(settings, "life_html_dir", None),
+        reading_json_dir=getattr(settings, "reading_json_dir", None),
+        reading_json_supplement_dir=getattr(settings, "reading_json_supplement_dir", None),
+    )
     reverse = ReverseFinder(graph=graph, definitions=definitions, retrieval=retrieval, bible=bible)
 
     prompts = PromptRegistry()

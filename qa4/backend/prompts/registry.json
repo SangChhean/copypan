@@ -17,6 +17,12 @@
           "file": "step3_v0.1.txt",
           "variables": ["question", "rule_hits", "life_book_titles", "feast_list", "scope_options"],
           "placeholder": false,
+          "draft": false
+        },
+        "v0.2": {
+          "file": "step3_v0.2.txt",
+          "variables": ["question", "rule_hits", "life_book_titles", "feast_list", "scope_options"],
+          "placeholder": false,
           "draft": true
         }
       }
@@ -63,6 +69,28 @@
         "v0.1": {
           "file": "step8_v0.1.txt",
           "variables": ["question", "qtype", "understanding", "verdict", "definitions", "layers", "devine", "passages"],
+          "placeholder": false,
+          "draft": true
+        }
+      }
+    },
+    "step8_excerpt": {
+      "CURRENT": "v1.0",
+      "versions": {
+        "v1.0": {
+          "file": "step8_excerpt_v1.0.txt",
+          "variables": ["message_title", "passages"],
+          "placeholder": false,
+          "draft": true
+        }
+      }
+    },
+    "step8_bible_ministry": {
+      "CURRENT": "v1.0",
+      "versions": {
+        "v1.0": {
+          "file": "step8_bible_ministry_v1.0.txt",
+          "variables": ["ref_gb", "text_gb_plain", "question", "passages"],
           "placeholder": false,
           "draft": true
         }

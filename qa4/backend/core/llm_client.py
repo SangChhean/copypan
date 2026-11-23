@@ -410,6 +410,12 @@ class LLMClient:
         return int(meta.get("max_tokens") or 2048)
 
     def _emit_usage(self, record: dict[str, Any]) -> None:
+        try:
+            from core.debug_trace import on_llm_usage
+
+            on_llm_usage(record)
+        except Exception:
+            pass
         if self.usage_sink is None:
             logger.info("llm usage sink missing; record step=%s role=%s", record.get("step"), record.get("role"))
             return

@@ -89,6 +89,22 @@ def create_app(
         except Exception:
             app.state.pipeline_deps = None
 
+    @app.on_event("startup")
+    async def _prebuild_map_note_catalog() -> None:
+        """后台预建话题注解篇题索引（读 map_note_json）；未完成前来的请求会等待。"""
+        try:
+            from retrieval.topic_notes import schedule_catalog_prebuild
+
+            root = None
+            deps = getattr(app.state, "pipeline_deps", None)
+            s = getattr(app.state, "settings", None)
+            if s is not None and getattr(s, "map_note_json_dir", None):
+                root = s.map_note_json_dir
+            schedule_catalog_prebuild(map_note_json_dir=root)
+            _ = deps
+        except Exception:
+            logger.exception("话题注解 map_note_json 预建调度失败")
+
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
         rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex

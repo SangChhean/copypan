@@ -1,13 +1,20 @@
+
 # -*- coding: utf-8 -*-
 """阶段4：提示词通道与变量（新增文件，不改已有测试）。"""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
 import os
 import unittest
 
 from prompts.loader import PromptRegistry, PromptVariableError, prompt_channel
-
 
 class TestPromptChannel(unittest.TestCase):
     def tearDown(self):
@@ -22,11 +29,12 @@ class TestPromptChannel(unittest.TestCase):
         self.assertIn("channel=stable", reg.version_key())
 
     def test_draft_loads_v01_not_placeholder(self):
+        """draft 通道加载非占位 step3（当前 draft=true 为 v0.2，不再是 v0.1）。"""
         os.environ["QA4_PROMPT_CHANNEL"] = "draft"
         reg = PromptRegistry()
         self.assertEqual(reg.channel, "draft")
         tpl = reg.get("step3")
-        self.assertEqual(tpl.version, "v0.1")
+        self.assertEqual(tpl.version, "v0.2")
         self.assertFalse(tpl.placeholder)
         self.assertTrue(tpl.draft)
         self.assertIn("channel=draft", reg.version_key())
@@ -56,7 +64,6 @@ class TestPromptChannel(unittest.TestCase):
         self.assertEqual(prompt_channel(), "draft")
         os.environ["QA4_PROMPT_CHANNEL"] = "stable"
         self.assertEqual(prompt_channel(), "stable")
-
 
 if __name__ == "__main__":
     unittest.main()

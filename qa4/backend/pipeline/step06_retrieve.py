@@ -107,7 +107,18 @@ def number_passages(ctx: RequestContext, by_subq: dict[int, list[Passage]]) -> l
 def _meta_summary(out: dict[str, Any]) -> dict[str, Any]:
     meta = dict(out.get("meta") or {})
     keep = {}
-    for k in ("missing", "from_lyrics", "fallback", "fallbacks", "truncated", "reason", "notes"):
+    for k in (
+        "missing",
+        "from_lyrics",
+        "fallback",
+        "fallbacks",
+        "truncated",
+        "reason",
+        "notes",
+        "source",
+        "source_file",
+        "book_no",
+    ):
         if k in meta:
             keep[k] = meta[k]
     return keep
@@ -223,9 +234,15 @@ async def run_targeted(ctx: RequestContext, deps: Any) -> dict[str, Any]:
     if plan.main_type == "生命读经":
         r = await t.life_study(loc.book_title, int(loc.message_number))
         out = r.to_dict()
+        meta = dict(out.get("meta") or {})
+        meta.setdefault("source", "reading_json")
+        out["meta"] = meta
     elif plan.main_type == "节期纲目":
         r = await t.feast(int(loc.feast_year), str(loc.feast_month), loc.message_number)
         out = r.to_dict()
+        meta = dict(out.get("meta") or {})
+        meta.setdefault("source", "reading_json")
+        out["meta"] = meta
     elif plan.main_type == "诗歌":
         out = await _run_hymn_targeted(ctx, deps)
     elif plan.main_type == "经文":
@@ -233,15 +250,49 @@ async def run_targeted(ctx: RequestContext, deps: Any) -> dict[str, Any]:
 
         r = await t.scripture(parse_refs(loc.scripture or "", bible=deps.bible, validate=deps.bible is not None))
         out = r.to_dict()
-    else:  # 注解
-        if loc and loc.scripture:
+    else:  # 注解：话题 → map_note；有经节 → bible_data 按节
+        loc = loc or plan.locator
+        topic = (getattr(loc, "note_topic", None) if loc else None) or ""
+        if str(topic).strip():
+            book_no = getattr(loc, "note_book_no", None) if loc else None
+            r = await t.notes_by_topic(
+                str(topic).strip(),
+                book_no=int(book_no) if book_no else None,
+            )
+            out = r.to_dict()
+        else:
             from scripture.normalize import parse_refs
 
-            refs = parse_refs(loc.scripture, bible=deps.bible, validate=deps.bible is not None)
-            r = t.footnotes_for(refs[0])
-        else:
-            r = await t.notes_by_topic((loc.note_topic if loc else None) or ctx.question)
-        out = r.to_dict()
+            refs = parse_refs(
+                (loc.scripture if loc else None) or "",
+                bible=deps.bible,
+                validate=deps.bible is not None,
+            )
+            if not refs:
+                from retrieval.targeted import TargetedResult, NOT_FOUND
+
+                out = TargetedResult(
+                    status=NOT_FOUND,
+                    kind="注解",
+                    meta={"missing": "缺少可解析的经节", "mode": "by_verse"},
+                ).to_dict()
+            else:
+                from retrieval.targeted import TargetedResult, OK, NOT_FOUND
+
+                merged = TargetedResult(
+                    status=OK,
+                    kind="注解",
+                    meta={"mode": "by_verse", "refs": [r.label() for r in refs]},
+                )
+                for ref in refs:
+                    part = t.footnotes_for(ref)
+                    merged.blocks.extend(part.blocks)
+                    if part.status != OK and not part.blocks:
+                        continue
+                if not merged.blocks:
+                    merged.status = NOT_FOUND
+                    merged.meta["missing"] = "；".join(merged.meta.get("refs") or []) + " 无脚注"
+                out = merged.to_dict()
 
     ctx.record(
         6,

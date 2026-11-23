@@ -5,12 +5,12 @@
     </div>
     <!-- 单节 -->
     <template v-if="isSingle">
-      <div class="verse-text">
+      <div v-if="!hideVerseText" class="verse-text">
         <span v-html="renderedVerseTextSingle"></span>
       </div>
 
       <div
-        v-if="crossrefItemsSingle.length || footnoteItemsSingle.length || (SHOW_BIBLE_EXTRA_LINKS && verse && BIBLEHUB_MAP[verse.book])"
+        v-if="crossrefItemsSingle.length || footnoteItemsSingle.length || (showBiblehub && verse && BIBLEHUB_MAP[verse.book])"
         class="verse-toggles"
       >
         <span
@@ -28,7 +28,7 @@
           {{ showFootnotes ? '▼' : '▶' }} {{ labels.footnotes }}
         </span>
         <a
-          v-if="SHOW_BIBLE_EXTRA_LINKS && verse && BIBLEHUB_MAP[verse.book]"
+          v-if="showBiblehub && verse && BIBLEHUB_MAP[verse.book]"
           :href="biblehubUrl(verse.book, verse.chapter, verse.verse)"
           class="toggle-tag biblehub-link"
           @click.prevent="openInterlinearModal(biblehubUrl(verse.book, verse.chapter, verse.verse), bibleHubModalTitleForVerse(verse))"
@@ -74,7 +74,7 @@
     <!-- 多节：范围 / 整章 -->
     <template v-else-if="isMulti">
       <!-- 整章模式：生命读经按钮，放在所有经文之前 -->
-      <div v-if="SHOW_BIBLE_EXTRA_LINKS && queryType === 'chapter' && versesList.length" class="chapter-header">
+      <div v-if="showBiblehub && queryType === 'chapter' && versesList.length" class="chapter-header">
         <span ref="lsmRootRef" class="toggle-tag lsm-btn" style="position:relative">
           <span @click.stop="toggleLsmDropdown">📖 {{ labels.lsm }}</span>
           <div v-if="showLsmDropdown" class="lsm-dropdown">
@@ -94,11 +94,11 @@
       <div v-for="(v, i) in versesList" :key="verseRowKey(v, i)" class="verse-item">
         <div class="verse-row">
           <span class="verse-num">{{ v.verse }}</span>
-          <span class="verse-text" v-html="renderVerseText(verseTextFor(v))"></span>
+          <span v-if="!hideVerseText" class="verse-text" v-html="renderVerseText(verseTextFor(v))"></span>
         </div>
 
         <div
-          v-if="hasCrossrefs(v) || hasFootnotes(v) || (SHOW_BIBLE_EXTRA_LINKS && v.book && BIBLEHUB_MAP[v.book])"
+          v-if="hasCrossrefs(v) || hasFootnotes(v) || (showBiblehub && v.book && BIBLEHUB_MAP[v.book])"
           class="verse-toggles"
         >
           <span
@@ -116,7 +116,7 @@
             {{ showFootnotesByVerse[i] ? '▼' : '▶' }} {{ labels.footnotes }}
           </span>
           <a
-            v-if="SHOW_BIBLE_EXTRA_LINKS && v.book && BIBLEHUB_MAP[v.book]"
+            v-if="showBiblehub && v.book && BIBLEHUB_MAP[v.book]"
             :href="biblehubUrl(v.book, v.chapter, v.verse)"
             class="toggle-tag biblehub-link"
             @click.prevent="openInterlinearModal(biblehubUrl(v.book, v.chapter, v.verse), bibleHubModalTitleForVerse(v))"
@@ -164,7 +164,8 @@
       </div>
     </template>
 
-    <div class="ministry-header">
+    <!-- 经文回答不再展示「相关职事信息」小标题（含空分隔）；hideMinistry 保留兼容。 -->
+    <div v-if="false && !hideMinistry" class="ministry-header">
       <span class="ministry-title">{{ labels.ministry }}</span>
       <span v-if="generating" class="ministry-generating">
         <span class="dot-flashing"></span>
@@ -198,6 +199,7 @@
 
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { formatVerseTitle } from '../utils/verseTitle.js'
 
 const props = defineProps({
   verse: { type: Object, default: null },
@@ -205,6 +207,13 @@ const props = defineProps({
   queryType: { type: String, default: 'verse' },
   lang: { type: String, default: 'gb' },
   generating: { type: Boolean, default: false },
+  hideVerseText: { type: Boolean, default: false },
+  hideBiblehub: { type: Boolean, default: false },
+  hideMinistry: { type: Boolean, default: false },
+  /** 注解回答：默认展开注解；标题与经文题型一致 */
+  notesOnly: { type: Boolean, default: false },
+  /** 单条注解编号（display.note_num）；仅过滤注解条，不影响标题 */
+  noteNum: { type: [Number, String], default: null },
 })
 
 const textKeyMap = {
@@ -250,6 +259,7 @@ const LSM_MAP = {
 }
 
 const SHOW_BIBLE_EXTRA_LINKS = true
+const showBiblehub = computed(() => SHOW_BIBLE_EXTRA_LINKS && !props.hideBiblehub)
 
 const LSM_BASE_URL = '/lsm/'
 
@@ -444,9 +454,21 @@ watch(
   (list) => {
     const n = list.length
     showCrossrefsByVerse.value = Array.from({ length: n }, () => false)
-    showFootnotesByVerse.value = Array.from({ length: n }, () => false)
+    // 注解回答：多节默认展开各节注解
+    showFootnotesByVerse.value = Array.from({ length: n }, () => !!props.notesOnly)
   },
   { immediate: true, deep: true },
+)
+
+watch(
+  () => props.notesOnly,
+  (on) => {
+    if (!on) return
+    showFootnotes.value = true
+    const n = versesList.value.length
+    if (n) showFootnotesByVerse.value = Array.from({ length: n }, () => true)
+  },
+  { immediate: true },
 )
 
 function toggleCrossrefs(i) {
@@ -486,36 +508,15 @@ const chapterChinese = (n) => {
   return nums[n - 1] || String(n)
 }
 
-const verseTitle = computed(() => {
-  const lang = currentLang.value
-  const nKey = nameKeyMap[lang] || 'name_gb'
-  const rKey = refKeyMap[lang] || 'ref_gb'
-
-  if (props.queryType === 'verse' && props.verse) {
-    const v = props.verse
-    const name = v[nKey] || v.name_gb || ''
-    const ch = chapterChinese(v.chapter)
-    const vs = v.verse
-    if (lang === 'en') return `${name} ${v.chapter}:${vs}`
-    return `${name}第${ch}章第${vs}节`
-  }
-
-  if ((props.queryType === 'range' || props.queryType === 'chapter') && props.verses?.length) {
-    const first = props.verses[0]
-    const last = props.verses[props.verses.length - 1]
-    const name = first[nKey] || first.name_gb || ''
-    const ch = chapterChinese(first.chapter)
-
-    if (props.queryType === 'chapter') {
-      if (lang === 'en') return `${name} Chapter ${first.chapter}`
-      return `${name}第${ch}章`
-    }
-    // range
-    if (lang === 'en') return `${name} ${first.chapter}:${first.verse}–${last.verse}`
-    return `${name}第${ch}章第${first.verse}～${last.verse}节`
-  }
-  return ''
-})
+const verseTitle = computed(() =>
+  formatVerseTitle({
+    verse: props.verse,
+    verses: props.verses,
+    queryType: props.queryType,
+    lang: currentLang.value,
+    noteNum: props.noteNum,
+  })
+)
 
 const labels = computed(() => {
   const l = currentLang.value
@@ -576,6 +577,7 @@ const renderedVerseTextSingle = computed(() => {
 })
 
 function crossrefItemsFor(verse) {
+  if (props.notesOnly) return []
   if (!Array.isArray(verse?.crossrefs)) return []
   const groups = []
   const seen = {}

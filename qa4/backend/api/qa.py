@@ -28,6 +28,9 @@ router = APIRouter(prefix="/api/qa", tags=["qa"])
 class HistoryTurn(BaseModel):
     question: str = ""
     answer: str = ""
+    # 可选：供改写过滤定向直出类上一轮（前端有则带上）
+    main_type: Optional[str] = None
+    plan_source: Optional[str] = None
 
 
 class AskRequest(BaseModel):

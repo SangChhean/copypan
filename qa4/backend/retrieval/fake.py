@@ -111,7 +111,9 @@ class FakeSearchES:
     def _get(doc: dict[str, Any], field: str) -> Any:
         return doc.get(field.split(".")[0])
 
-    def search(self, index: str, body: dict[str, Any]) -> dict[str, Any]:
+    def search(
+        self, index: str, body: dict[str, Any], scroll: Optional[str] = None
+    ) -> dict[str, Any]:
         self.bodies.append((index, body))
         docs = self.docs.get(index, [])
         flt = (((body.get("query") or {}).get("bool") or {}).get("filter")) or []
@@ -129,12 +131,39 @@ class FakeSearchES:
                     ok = ok and self._get(d, f) in vs
             if ok:
                 matched.append(d)
+        # match_all / 无 filter：全量（篇题索引 scroll）
+        q = body.get("query") or {}
+        if not flt and (not q or q == {"match_all": {}} or "match_all" in q):
+            matched = list(docs)
         size = int(body.get("size") or 10)
         hits = [
             {"_id": d.get("_id") or d.get("chunk_id"), "_score": 1.0, "_source": {k: v for k, v in d.items() if k != "_id"}}
             for d in matched[:size]
         ]
-        return {"hits": {"total": {"value": len(matched)}, "hits": hits}}
+        out: dict[str, Any] = {"hits": {"total": {"value": len(matched)}, "hits": hits}}
+        if scroll:
+            # 假 ES：首屏返回 size 条；后续 scroll 空，避免死循环
+            self._scroll_rest = matched[size:]
+            out["_scroll_id"] = f"fake-scroll:{index}"
+        return out
+
+    def scroll(self, *, scroll_id: str, scroll: str = "2m") -> dict[str, Any]:
+        _ = scroll_id, scroll
+        rest = list(getattr(self, "_scroll_rest", []) or [])
+        self._scroll_rest = []
+        hits = [
+            {
+                "_id": d.get("_id") or d.get("chunk_id"),
+                "_score": 1.0,
+                "_source": {k: v for k, v in d.items() if k != "_id"},
+            }
+            for d in rest
+        ]
+        return {"hits": {"total": {"value": len(hits)}, "hits": hits}, "_scroll_id": scroll_id}
+
+    def clear_scroll(self, *, scroll_id: str) -> None:
+        _ = scroll_id
+        self._scroll_rest = []
 
 
 def known_logical_indices() -> list[str]:

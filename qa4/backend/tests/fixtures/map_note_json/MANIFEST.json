@@ -1,0 +1,40 @@
+{
+  "format": "map_note_json_v1",
+  "source": "synthetic_fixture",
+  "n_files": 3,
+  "counts": {
+    "messages": 3,
+    "with_b_read": 2,
+    "without_b_read": 1
+  },
+  "id_rule": "源文档 id 原样；稳定、唯一、可重复生成",
+  "files": [
+    {
+      "id": "map_note_fx-1",
+      "path": "map_note_fx-1.json",
+      "sha256": "594dce4a5e0f2a8263806fd1531821cf5c08b5d7522ef130f84f7a5146c2a8d0",
+      "message_title": "第一篇　神的爱（一）",
+      "book_title": "圣经真理题库，第七系列　测试",
+      "message_number": 1,
+      "has_b_read": true
+    },
+    {
+      "id": "map_note_fx-2",
+      "path": "map_note_fx-2.json",
+      "sha256": "b6da85347a7f5359eff6872df9b04c2935accf56e5594e546498338933ae88d0",
+      "message_title": "第二篇　无读经篇",
+      "book_title": "圣经真理题库，第七系列　测试",
+      "message_number": 2,
+      "has_b_read": false
+    },
+    {
+      "id": "map_note_fx-3",
+      "path": "map_note_fx-3.json",
+      "sha256": "fb9925b5d52af72b977c423e9dc27090ff645202e4179397c1e34e936f3a3eee",
+      "message_title": "第二十二篇　蒙神称义",
+      "book_title": "圣经真理题库，第九系列　称义",
+      "message_number": 22,
+      "has_b_read": true
+    }
+  ]
+}

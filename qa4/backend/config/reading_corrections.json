@@ -1,0 +1,35 @@
+{
+  "_comment": "读经数据加载时修正表（以官网为准）。不改 reading_json 磁盘文件；前提不满足则跳过并打日志。",
+  "corrections": [
+    {
+      "id": "ftta_2010_renumber",
+      "name": "2010春全时间篇号对齐官网",
+      "type": "ftta_2010_renumber",
+      "enabled": true,
+      "params": {
+        "src_year": 2009,
+        "src_code": "ftta-f",
+        "src_message": 16,
+        "src_title_contains": "召会—神永远经纶里隐藏的奥秘以及珍贵的珠子",
+        "dst_year": 2010,
+        "dst_code": "ftta-s",
+        "dst_first_title_prefix": "第十七篇",
+        "expected_src_count": 16,
+        "expected_dst_count": 16
+      }
+    },
+    {
+      "id": "is_2018_replace_from_supplement",
+      "name": "2018春长老改由补充层提供",
+      "type": "is_2018_replace",
+      "enabled": true,
+      "params": {
+        "year": 2018,
+        "code": "is",
+        "compare_year": 2017,
+        "compare_code": "is",
+        "expected_count": 8
+      }
+    }
+  ]
+}

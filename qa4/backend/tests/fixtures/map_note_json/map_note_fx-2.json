@@ -1,0 +1,11 @@
+{
+  "id": "map_note_fx-2",
+  "book_title": "圣经真理题库，第七系列　测试",
+  "message_title": "第二篇　无读经篇",
+  "message_number": 2,
+  "blocks": [
+    ["第二篇　无读经篇", "title"],
+    ["壹　只有纲目。", "ot1"],
+    ["一　子点。", "ot2"]
+  ]
+}

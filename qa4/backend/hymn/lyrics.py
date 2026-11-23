@@ -60,6 +60,44 @@ def _strip_hint_phrases_at_edges(s: str, phrases: list[str]) -> str:
     return s
 
 
+_OPENCC_T2S: Any = None
+_OPENCC_TRIED = False
+
+
+def _opencc_t2s() -> Any:
+    """懒加载并缓存 OpenCC t2s（建整库索引时不可每句 new）。"""
+    global _OPENCC_T2S, _OPENCC_TRIED
+    if _OPENCC_TRIED:
+        return _OPENCC_T2S
+    _OPENCC_TRIED = True
+    try:
+        from opencc import OpenCC
+
+        _OPENCC_T2S = OpenCC("t2s")
+    except Exception:
+        _OPENCC_T2S = None
+    return _OPENCC_T2S
+
+
+def _to_simplified(text: str) -> str:
+    """繁→简：与 life_rule 同序（OpenCC → zhconv → t2s_chars），保证「什麼詩歌」等可去提示。"""
+    s = text or ""
+    if not s:
+        return s
+    cc = _opencc_t2s()
+    if cc is not None:
+        try:
+            return cc.convert(s)
+        except Exception:
+            pass
+    try:
+        import zhconv
+
+        return zhconv.convert(s, "zh-cn")
+    except Exception:
+        return traditional_to_simplified(s)
+
+
 def normalize_lyric_text(text: str, *, strip_hints: bool = False) -> str:
     """繁简、全角、去标点空白；可选去掉提示词与成对引号。
 
@@ -67,7 +105,7 @@ def normalize_lyric_text(text: str, *, strip_hints: bool = False) -> str:
     """
     if not text:
         return ""
-    s = traditional_to_simplified(text)
+    s = _to_simplified(text)
     s = s.translate(_FULLWIDTH)
     if strip_hints:
         for a, b in _QUOTE_PAIRS:
@@ -187,15 +225,12 @@ def _build_doc(row: dict[str, Any]) -> _HymnDoc:
         if not line:
             continue
         for clause in _split_clauses(line):
-            for ch in clause:
-                # 规范化单字：去标点空白已在 clause 级再滤
+            # 整句繁简一次（与查询侧 OpenCC 口径一致），再按字入 body_norm
+            clause_norm = _to_simplified(clause.translate(_FULLWIDTH))
+            for ch in clause_norm:
                 if ch.isspace() or unicodedata.category(ch).startswith("P"):
                     continue
-                # 全角已在查询侧；正文也统一
-                ch2 = ch.translate(_FULLWIDTH)
-                if ch2.isspace() or unicodedata.category(ch2).startswith("P"):
-                    continue
-                body_norm_chars.append(traditional_to_simplified(ch2))
+                body_norm_chars.append(ch)
                 pos_map.append((current_label, clause))
     title_norm = normalize_lyric_text(title, strip_hints=False)
     return _HymnDoc(
@@ -275,8 +310,10 @@ def get_lyrics_index(*, catalog: Optional[HymnCatalog] = None, force: bool = Fal
 
 
 def reset_lyrics_index() -> None:
-    global _INDEX
+    global _INDEX, _OPENCC_T2S, _OPENCC_TRIED
     _INDEX = None
+    _OPENCC_T2S = None
+    _OPENCC_TRIED = False
     _lyrics_cfg.cache_clear()
 
 
@@ -429,7 +466,7 @@ def _hint_lists(cfg: Optional[dict[str, Any]] = None) -> tuple[list[str], list[s
 
 
 def _first_hint_in(text: str, phrases: list[str]) -> Optional[str]:
-    s = traditional_to_simplified(text or "")
+    s = _to_simplified(text or "")
     # 长词优先，避免「哪首」抢在「哪首诗歌」前
     for p in sorted([x for x in phrases if x], key=len, reverse=True):
         if p in s:

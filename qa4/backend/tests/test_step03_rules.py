@@ -3,7 +3,13 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 from pipeline.step03_rules import apply_rule_plan
 from tests._fast_hymn_env import attach_synth_to_deps, ensure_synth_lyrics_index
@@ -191,6 +197,8 @@ class TestConflictTable(unittest.TestCase):
             return "scripture_rule"
         if o.skip_llm and o.plan and o.plan.source == "hymn_rule":
             return "hymn_rule"
+        if o.skip_llm and o.plan and o.plan.source == "notes_rule":
+            return "notes_rule"
         if o.early_done or (o.plan and o.plan.source == "lyrics_rule"):
             return "lyrics_rule"
         if o.rule_hits and not o.skip_llm:
@@ -206,7 +214,8 @@ class TestConflictTable(unittest.TestCase):
             # 含出处+歌词强提示：记经文 hits，不短路，不进歌词
             "哪首诗歌有这句约3:16": "model_with_hits:scripture",
             "约3:16是什么意思": "model_with_hits:scripture",
-            "约3:16的注解": "model_with_hits:scripture",
+            # B3：注解/注释/脚注 + 纯经节 → notes_rule（不再交给模型）
+            "约3:16的注解": "notes_rule",
             "倪柝声怎样讲罗8:2": "model_with_hits:scripture",
             "诗歌15首讲什么": "model_with_hits:hymn",
         }

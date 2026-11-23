@@ -225,7 +225,13 @@
     "unsplit_question_cap": 45,
     "per_message_cap": 3,
     "layer1_phrase_boost": 2.0,
-    "targeted_max_size": 2000
+    "targeted_max_size": 2000,
+    "topic_notes": {
+      "_comment": "话题注解：按匹配度四档排序后取前 max_exact 篇；超出不列；tip_only；启动预建 map_note_json；0 向量/0 模型",
+      "max_exact": 10,
+      "near_k": 5,
+      "scroll_size": 1000
+    }
   },
   "default_scope": ["outline_12490", "outline_feasts", "text_life", "text_cwwl", "text_cwwn", "text_others", "map_note"],
   "qtype_scope": {

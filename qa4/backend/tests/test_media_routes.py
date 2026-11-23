@@ -4,10 +4,15 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 os.environ.setdefault("QA4_LLM_MODE", "fake")
 os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
@@ -92,6 +97,43 @@ class TestMediaRoutes(unittest.TestCase):
                 json={"text": "主啊我爱你", "lang": "zh"},
             )
         self.assertEqual(r.status_code, 503, r.text)
+
+    def test_tts_minimax_no_audio_includes_base_resp(self):
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"base_resp": {"status_code": 2013, "status_msg": "invalid params"}, "data": {}}
+
+        class _Client:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, *a, **k):
+                return _Resp()
+
+        with mock.patch.dict(
+            os.environ,
+            {"MINIMAX_API_KEY": "k", "MINIMAX_GROUP_ID": "g"},
+            clear=False,
+        ):
+            with mock.patch("httpx.AsyncClient", _Client):
+                r = self.client.post(
+                    "/api/tts/minimax",
+                    headers=self.headers,
+                    json={"text": "短文", "lang": "zh"},
+                )
+        self.assertEqual(r.status_code, 500, r.text)
+        msg = (r.json().get("detail") or {}).get("message") or r.text
+        self.assertIn("无音频", msg)
+        self.assertIn("2013", msg)
+        self.assertIn("invalid params", msg)
 
     def test_asr_missing_key(self):
         with mock.patch.dict(
