@@ -370,7 +370,88 @@ docker compose -f qa4/deploy/redis/docker-compose.yml stop
 
 ---
 
-## 12. 其它文档缺口
+## 12. 服务器 env 组装步骤
+
+本机用 `qa4/tools/make_server_env.ps1`（**由 Srey 本机运行**；Agent 不运行、不读 `.env`）生成：
+
+| 文件 | 内容 |
+|---|---|
+| `G:\PanAI4.0专用\qa4_transfer\qa4_server_env_keys.env` | 仅 API 密钥类白名单（从本机 `qa4/backend/.env` 抽取） |
+| `G:\PanAI4.0专用\qa4_transfer\qa4_server_env_nonsecret.env` | 服务器非密钥约定值（无密码） |
+
+**绝不可**进入 keys 文件：`QA4_ES_PASSWORD`、`QA4_NEO4J_PASSWORD`、`QA4_JWT_SECRET`、`QA4_ADMIN_TOKEN`、`QA4_REDIS_URL`、`QA4_DEV_AUTOLOGIN`、`QA4_DEBUG_TRACE`。
+
+### 12.1 服务器准备目录
+
+```bash
+sudo mkdir -p /etc/qa4
+sudo chmod 700 /etc/qa4
+```
+
+### 12.2 上传并合并为 `/etc/qa4/qa4.env`
+
+在本机（路径按实际）scp 两个文件到服务器临时目录后：
+
+```bash
+# 在服务器上合并（先 nonsecret，再 keys）；权限 600、属主 root
+sudo bash -c 'cat /tmp/qa4_server_env_nonsecret.env /tmp/qa4_server_env_keys.env > /etc/qa4/qa4.env'
+sudo chown root:root /etc/qa4/qa4.env
+sudo chmod 600 /etc/qa4/qa4.env
+# 用完删除临时上传副本
+sudo rm -f /tmp/qa4_server_env_nonsecret.env /tmp/qa4_server_env_keys.env
+```
+
+### 12.3 手工追加四项密钥（不回显、不进历史）
+
+在服务器交互 shell 中（勿把值写进命令行参数）：
+
+```bash
+# ES / Neo4j 密码：read -rs 后追加到 qa4.env
+umask 077
+read -rs QA4_ES_PASSWORD
+printf 'QA4_ES_PASSWORD=%s\n' "$QA4_ES_PASSWORD" | sudo tee -a /etc/qa4/qa4.env >/dev/null
+unset QA4_ES_PASSWORD
+
+read -rs QA4_NEO4J_PASSWORD
+printf 'QA4_NEO4J_PASSWORD=%s\n' "$QA4_NEO4J_PASSWORD" | sudo tee -a /etc/qa4/qa4.env >/dev/null
+unset QA4_NEO4J_PASSWORD
+
+# JWT / 管理口令：openssl 生成后写入（不打印）
+JWT=$(openssl rand -hex 32)
+printf 'QA4_JWT_SECRET=%s\n' "$JWT" | sudo tee -a /etc/qa4/qa4.env >/dev/null
+unset JWT
+
+ADM=$(openssl rand -hex 32)
+printf 'QA4_ADMIN_TOKEN=%s\n' "$ADM" | sudo tee -a /etc/qa4/qa4.env >/dev/null
+unset ADM
+```
+
+补全 `QA4_EMBED_BASE_URL` / `QA4_RERANK_BASE_URL`（非密钥 URL，nonsecret 模板里为注释占位）后，确认文件仍为 `600`。
+
+### 12.4 核对：只显示变量名与值长度（不显示值）
+
+```bash
+sudo awk -F= '
+  /^[[:space:]]*#/ || NF==0 { next }
+  {
+    key=$1
+    val=substr($0, index($0,"=")+1)
+    printf "%s %d\n", key, length(val)
+  }
+' /etc/qa4/qa4.env
+```
+
+期望至少含：数据路径类、`QA4_ES_URL` / `QA4_NEO4J_URI` / `QA4_REDIS_URL`、API 密钥类（若本机有）、以及刚追加的四项。  
+**不得**出现 `QA4_DEV_AUTOLOGIN`、`QA4_DEBUG_TRACE`。
+
+```bash
+sudo grep -E 'QA4_DEV_AUTOLOGIN|QA4_DEBUG_TRACE' /etc/qa4/qa4.env | wc -l
+# 应为 0
+```
+
+---
+
+## 13. 其它文档缺口
 
 - `.env.example` 未列全 Gemini/MiniMax/OPENAI/reading_*/`QA4_HYMN_CATALOG_JSON` 等；以本文为准。  
 - `stage7_server_checklist.md` 未单列 reading_json_supplement。  
