@@ -124,8 +124,13 @@
               :data="m.collectionData"
               @open="openCollectionReader"
             />
+            <AdvanceMessage
+              v-if="m.intent === 'advance' && m.advanceData"
+              :data="m.advanceData"
+              :lang="m.currentLang === 'zh_tw' ? 'zh_tw' : 'zh'"
+            />
             <div
-              v-if="m.directHtml && m.intent !== 'bible' && m.intent !== 'hymn' && m.intent !== 'collection'"
+              v-if="m.directHtml && m.intent !== 'bible' && m.intent !== 'hymn' && m.intent !== 'collection' && m.intent !== 'advance'"
               class="direct"
               @click="onDirectClick($event, m)"
               v-html="m.directHtml"
@@ -153,7 +158,7 @@
               {{ m.notFoundMsg }}
             </div>
             <div
-              v-if="displayHtml(m) && !m.notFoundMsg && m.intent !== 'hymn' && m.intent !== 'collection'"
+              v-if="displayHtml(m) && !m.notFoundMsg && m.intent !== 'hymn' && m.intent !== 'collection' && m.intent !== 'advance'"
               class="qa-answer-body"
               :data-msg-id="m.id"
               :class="{ 'qa-answer-fade': m.currentLang && m.currentLang !== 'zh' }"
@@ -417,6 +422,7 @@ import BibleMessage from './BibleMessage.vue'
 import HymnMessage from './HymnMessage.vue'
 import CollectionMessage from './CollectionMessage.vue'
 import CollectionReader from './CollectionReader.vue'
+import AdvanceMessage from './AdvanceMessage.vue'
 import {
   createStreamState,
   applyEvent,
@@ -456,6 +462,7 @@ import {
 } from '../utils/chatScroll.js'
 import { hymnPlainForCopy, langOptionsForMessage } from '../utils/hymnUi.js'
 import { collectionPlainForCopy } from '../utils/collectionUi.js'
+import { advancePlainForCopy } from '../utils/advanceUi.js'
 
 /** 当前问答打字机；新问题 / 卸载时 clear。 */
 let activeTypewriter = null
@@ -761,6 +768,7 @@ async function submit() {
     hymnData: null,
     hymnGenerating: false,
     collectionData: null,
+    advanceData: null,
     choose: null,
     doneMeta: null,
     tipOnly: false,
@@ -906,6 +914,14 @@ async function submit() {
           asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
         }
       }
+      if (ev.event === 'advance_data') {
+        asst.intent = 'advance'
+        asst.advanceData = st.advanceData || ev.data || null
+        if (!firstTokenReceived) {
+          firstTokenReceived = true
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
+        }
+      }
       if (ev.event === 'choose') asst.choose = ev
       if (ev.event === 'error') {
         if (ev.invalidate_streamed) {
@@ -1030,6 +1046,19 @@ async function writeClipboardText(text) {
 
 async function copyAnswer(m) {
   // 汇集：整份目录清单（不受折叠影响）；零命中/需主题复制 tip
+  if (m.intent === 'advance' && m.advanceData) {
+    const t = advancePlainForCopy(m.advanceData)
+    const ok = await writeClipboardText(t)
+    if (!ok) {
+      message.error('复制失败')
+      return
+    }
+    m.copied = true
+    setTimeout(() => {
+      m.copied = false
+    }, 1500)
+    return
+  }
   if (m.intent === 'collection' && m.collectionData) {
     const t = collectionPlainForCopy(m.collectionData)
     const ok = await writeClipboardText(t)
@@ -1076,6 +1105,14 @@ async function switchLang(m, lang) {
   try {
     // 诗歌：简繁本地切换（后端已预转），不发翻译请求
     if (m.intent === 'hymn' && m.hymnData) {
+      if (lang === m.currentLang) return
+      if (lang === 'en') return
+      stopTTS()
+      m.currentLang = lang
+      return
+    }
+    // 进展：载荷已带简繁 content，本地切换，不发翻译请求
+    if (m.intent === 'advance' && m.advanceData) {
       if (lang === m.currentLang) return
       if (lang === 'en') return
       stopTTS()

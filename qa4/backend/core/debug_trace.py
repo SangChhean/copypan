@@ -37,6 +37,7 @@ _RULE_SOURCES = {
     "hymn_rule": "hymn_rule",
     "lyrics_rule": "lyrics_rule",
     "collection_rule": "collection_rule",
+    "advance_rule": "advance_rule",
 }
 
 # 输出安全：若误混入密钥样式则替换
@@ -200,6 +201,8 @@ def _path_lines(ctx: Any) -> list[str]:
             lines.append("  索引：状态未知")
     elif src == "collection_rule" or main == "汇集":
         lines.append("路径：汇集（书名/篇题列表）")
+    elif src == "advance_rule" or main == "发展":
+        lines.append("路径：进展（篇题纲目）")
     elif main in {"经文", "注解", "诗歌", "生命读经", "节期纲目"}:
         lines.append(f"路径：定向直出（{main}）")
     else:

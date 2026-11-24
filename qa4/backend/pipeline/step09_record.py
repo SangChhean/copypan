@@ -89,10 +89,10 @@ def should_cache(ctx: RequestContext) -> bool:
     # 歌词规则路径一律不缓存（含 too_*/候选/not_found 回落前已早退）
     if getattr(ctx.plan, "source", None) == "lyrics_rule" or ctx.lyrics_status or ctx.rule_early_done:
         return False
-    # 汇集：结构化事件不可被「仅 answer」缓存命中替代（规则或模型分类）
-    if getattr(ctx.plan, "source", None) == "collection_rule":
+    # 汇集/进展：结构化事件不可被「仅 answer」缓存命中替代
+    if getattr(ctx.plan, "source", None) in {"collection_rule", "advance_rule"}:
         return False
-    if (getattr(ctx.plan, "main_type", None) or "") == "汇集":
+    if (getattr(ctx.plan, "main_type", None) or "") in {"汇集", "发展"}:
         return False
     if ctx.degraded or ctx.answer.degraded:
         return False

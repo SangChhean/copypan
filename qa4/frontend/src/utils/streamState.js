@@ -1,7 +1,7 @@
 /**
  * qa4 SSE / 事件流状态机（纯函数，便于 vitest）。
  * 事件：step / plan / token / direct / verse_data / topic_notes_data / hymn_data /
- *       collection_data / choose / done / error / heartbeat
+ *       collection_data / advance_data / choose / done / error / heartbeat
  *
  * 契约：done 正文在后端字段 `answer`（含引文核对后的〔未核实〕）；
  * 前端兼容 `answer_text` 别名。
@@ -19,6 +19,7 @@ export function createStreamState() {
     topicNotesData: null,
     hymnData: null,
     collectionData: null,
+    advanceData: null,
     choose: null,
     done: null,
     error: null,
@@ -58,6 +59,8 @@ export function applyEvent(state, ev) {
     next.hymnData = ev.data !== undefined ? ev.data : ev
   } else if (type === 'collection_data') {
     next.collectionData = ev.data !== undefined ? ev.data : ev
+  } else if (type === 'advance_data') {
+    next.advanceData = ev.data !== undefined ? ev.data : ev
   } else if (type === 'choose') {
     next.choose = ev
   } else if (type === 'error') {
@@ -296,6 +299,11 @@ export function isCollectionIntent(m) {
   return !!(m && m.intent === 'collection' && m.collectionData)
 }
 
+/** 进展结构化结果不走普通答案栏。 */
+export function isAdvanceIntent(m) {
+  return !!(m && m.intent === 'advance' && m.advanceData)
+}
+
 /**
  * 答案底部语言栏：由 availableAnswerLangs 决定（诗歌仅简繁等）。
  * 提示型一律不显示。
@@ -307,6 +315,11 @@ export function showAnswerLangBar(m) {
   if (m.intent === 'hymn') {
     const hymns = m.hymnData && m.hymnData.hymns
     return !!(Array.isArray(hymns) && hymns.some((h) => h && String(h.text || h.text_zh_tw || '').trim()))
+  }
+  // 进展：底部 qa-actions 第二行简繁（与注解 map_note 语言栏同位）；复制在 row1
+  if (m.intent === 'advance' && m.advanceData) {
+    const items = m.advanceData.items
+    return !!(Array.isArray(items) && items.some((it) => it && (it.id || it.title)))
   }
   if (String(m.plain || '').trim()) return true
   if (m.intent === 'bible' && !!(m.verse || (m.verses && m.verses.length))) return true
@@ -321,7 +334,7 @@ export function showAnswerLangBar(m) {
  * 提示型一律不显示。
  */
 export function showTtsButton(m) {
-  if (!m || isTipOnlyAnswer(m) || isCollectionIntent(m)) return false
+  if (!m || isTipOnlyAnswer(m) || isCollectionIntent(m) || isAdvanceIntent(m)) return false
   if (m.intent === 'hymn') return false
   if (directHasReadingJsonHtml(m.directs)) {
     if (directIsFeastHtml(m.directs)) return false
@@ -337,8 +350,8 @@ export function showTtsButton(m) {
 export function showMinistryDisclaimer(m) {
   if (!m || m.loading || m.error) return false
   if (isTipOnlyAnswer(m)) return false
-  // 汇集清单 / 零命中 /「请输入具体的主题」卡片不显示职事衔接语说明
-  if (isCollectionIntent(m)) return false
+  // 汇集 / 进展卡片不显示职事衔接语说明
+  if (isCollectionIntent(m) || isAdvanceIntent(m)) return false
   if (m.bibleDisplay && m.bibleDisplay.hide_ministry && !String(m.plain || '').trim()) return false
   const plain = String(m.plainDisplay || m.plain || '').trim()
   if (!plain) return false

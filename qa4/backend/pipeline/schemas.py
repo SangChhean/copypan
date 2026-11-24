@@ -99,6 +99,8 @@ class Locator(BaseModel):
     note_num: Optional[int] = None
     # 汇集主题（collection_rule）
     collection_topic: Optional[str] = None
+    # 进展主题（advance_rule）
+    advance_topic: Optional[str] = None
 
 
 class SubQuestion(BaseModel):

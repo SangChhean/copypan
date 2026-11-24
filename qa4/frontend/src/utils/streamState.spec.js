@@ -740,6 +740,54 @@ describe('streamState', () => {
     ).toBe(true)
   })
 
+  it('advance_data_payload', () => {
+    let s = createStreamState()
+    s = applyEvent(s, {
+      event: 'advance_data',
+      data: {
+        topic: '国度',
+        tip: '按篇题匹配：国度',
+        mode: 'single',
+        total: 1,
+        items: [{ id: 'adv_1', title: '国度' }],
+      },
+    })
+    expect(s.advanceData.topic).toBe('国度')
+    expect(s.advanceData.mode).toBe('single')
+    expect(s.advanceData.items[0].title).toBe('国度')
+  })
+
+  it('advance_card_hides_ministry_disclaimer', () => {
+    const m = {
+      intent: 'advance',
+      advanceData: {
+        topic: '国度',
+        tip: '按篇题匹配：国度',
+        mode: 'single',
+        total: 1,
+        items: [{ id: 'a', title: '国度' }],
+      },
+      plain: '按篇题匹配：国度',
+    }
+    expect(showMinistryDisclaimer(m)).toBe(false)
+  })
+
+  it('advance_shows_lang_bar_hides_tts_like_bottom_qa_actions', () => {
+    const m = {
+      intent: 'advance',
+      advanceData: {
+        tip: '按篇题匹配：国度',
+        items: [{ id: 'a', title: '国度', content: '壹　x' }],
+      },
+      plain: '按篇题匹配：国度',
+    }
+    expect(showAnswerLangBar(m)).toBe(true)
+    expect(showTtsButton(m)).toBe(false)
+    expect(showAnswerLangBar({ intent: 'advance', advanceData: { tip: 'x', items: [] } })).toBe(
+      false,
+    )
+  })
+
   it('done_citations_render_superscripts', () => {
     const { body, bibliography } = renderCitationsMarkdown('见[1]与[2]', [
       { n: 1, book_title: '甲' },

@@ -99,6 +99,9 @@ class Settings:
     collection_dir: Path = field(
         default_factory=lambda: _QA4_ROOT / "data" / "collection"
     )
+    advance_dir: Path = field(
+        default_factory=lambda: _QA4_ROOT / "data" / "advance"
+    )
     graph_annotations_dir: Path = field(
         default_factory=lambda: _QA4_ROOT / "data" / "graph_annotations"
     )
@@ -284,6 +287,11 @@ def get_settings(*, require_runtime: bool = False) -> Settings:
             Path(_get("QA4_COLLECTION_DIR") or "")
             if _get("QA4_COLLECTION_DIR")
             else data_dir / "collection"
+        ),
+        advance_dir=(
+            Path(_get("QA4_ADVANCE_DIR") or "")
+            if _get("QA4_ADVANCE_DIR")
+            else data_dir / "advance"
         ),
         graph_annotations_dir=(
             Path(_get("QA4_GRAPH_ANNOTATIONS_DIR") or "")

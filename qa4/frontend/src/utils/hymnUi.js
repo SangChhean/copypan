@@ -151,6 +151,14 @@ export function availableAnswerLangs(m, { hasContent } = {}) {
     return ['zh', 'zh_tw']
   }
 
+  // 进展：仅简繁（content / content_zh_tw），对齐注解卡底部语言栏位置
+  if (m.intent === 'advance' && m.advanceData) {
+    const items = m.advanceData.items
+    const has =
+      Array.isArray(items) && items.some((it) => it && (it.id || it.title))
+    return has ? ['zh', 'zh_tw'] : []
+  }
+
   if (typeof hasContent === 'function') {
     if (!hasContent(m)) return []
   } else {

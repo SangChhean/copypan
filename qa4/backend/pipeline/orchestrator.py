@@ -177,7 +177,7 @@ async def run_pipeline(
         # ---- 1 入口缓存 ----
         yield step_event(1, "开始")
         hit = step01_entry.cache_lookup(ctx, deps)
-        # 汇集须发 collection_data；旧缓存（含曾被模型标成「汇集」的）一律忽略
+        # 汇集/进展须发结构化事件；旧缓存一律忽略
         if hit:
             ignore = False
             if hit.get("plan"):
@@ -185,9 +185,12 @@ async def run_pipeline(
                     from pipeline.schemas import Plan as _Plan
 
                     _p = _Plan.model_validate(hit["plan"])
-                    if getattr(_p, "source", None) == "collection_rule" or (
-                        getattr(_p, "main_type", None) == "汇集"
-                    ):
+                    src = getattr(_p, "source", None)
+                    main = getattr(_p, "main_type", None)
+                    if src in {"collection_rule", "advance_rule"} or main in {
+                        "汇集",
+                        "发展",
+                    }:
                         ignore = True
                 except Exception:
                     pass
@@ -196,6 +199,16 @@ async def run_pipeline(
                     from collection.parse import match_collection_question
 
                     if match_collection_question(ctx.question_orig):
+                        ignore = True
+                except Exception:
+                    pass
+            if not ignore:
+                try:
+                    from advance.parse import match_advance_question
+                    from advance.query import resolve_advance
+
+                    _at = match_advance_question(ctx.question_orig)
+                    if _at and resolve_advance(ctx.question_orig, _at).hits:
                         ignore = True
                 except Exception:
                     pass
@@ -429,6 +442,63 @@ async def run_pipeline(
                 reason="collection_model",
                 skip_llm=True,
                 collection=True,
+            )
+            yield step_event(8, "完成")
+        # ---- 进展（规则短路）：SSE 下发全文（对齐注解 direct 做法，无需再点开）----
+        elif (ctx.plan.source or "") == "advance_rule":
+            ctx.record(4, skipped=True, reason="advance_rule")
+            ctx.record(5, skipped=True, reason="advance_rule")
+            yield step_event(6, "开始")
+            topic = ""
+            if ctx.plan.locator and getattr(ctx.plan.locator, "advance_topic", None):
+                topic = str(ctx.plan.locator.advance_topic or "").strip()
+            try:
+                from advance.parse import match_advance_question
+                from advance.query import enrich_hit_bodies, resolve_advance
+
+                q = ctx.question_orig or ""
+                t = match_advance_question(q) or topic
+                adv = resolve_advance(q, t)
+                payload = adv.as_event_payload(include_body=False)
+                payload["items"] = enrich_hit_bodies(adv.hits)
+                payload["total"] = len(payload["items"])
+                yield {"event": "advance_data", "data": payload}
+                tip = str(payload.get("tip") or "").strip()
+                if tip:
+                    ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                ctx.record(
+                    6,
+                    advance=True,
+                    topic=adv.topic or topic,
+                    total=len(adv.hits),
+                    mode=adv.mode,
+                    match_path=adv.match_path,
+                    titles=[h.title for h in adv.hits],
+                )
+            except Exception as e:
+                tip = f"进展篇目不可用（{type(e).__name__}）"
+                ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                ctx.not_found = True
+                ctx.record(6, advance=True, error=type(e).__name__)
+                yield {
+                    "event": "advance_data",
+                    "data": {
+                        "topic": topic,
+                        "tip": tip,
+                        "mode": "none",
+                        "match_path": "",
+                        "total": 0,
+                        "items": [],
+                        "error": tip,
+                    },
+                }
+            yield step_event(6, "完成")
+            ctx.record(7, skipped=True, reason="advance_rule")
+            yield step_event(8, "开始")
+            if not (ctx.answer and str(ctx.answer.text or "").strip()):
+                ctx.answer = Answer(text="", premise_note=ctx.plan.understanding)
+            ctx.record(
+                8, skipped=True, reason="advance_rule", skip_llm=True, advance=True
             )
             yield step_event(8, "完成")
         elif ctx.plan.main_type in TARGETED_TYPES:

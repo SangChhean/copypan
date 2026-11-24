@@ -49,6 +49,7 @@ pip install -r qa4/backend/requirements.txt
 | `QA4_DATA_DIR` | 用户库目录（运行时数据等）；默认 `qa4/data` |
 | `QA4_LOOKUP_DIR` | 查表目录；**默认固定为仓库内 `qa4/data/lookups`，与 `QA4_DATA_DIR` 独立**；设了才覆盖 |
 | `QA4_COLLECTION_DIR` | 汇集篇目表目录；默认 `{QA4_DATA_DIR}/collection`（内含 `collection_catalog.jsonl`）；设了才覆盖 |
+| `QA4_ADVANCE_DIR` | 进展篇目目录；默认 `{QA4_DATA_DIR}/advance`（内含 `advance_entries.json`）；设了才覆盖 |
 | `QA4_REDIS_URL` / `QA4_REDIS_PREFIX` | Redis；空 URL → MemoryStore |
 | `QA4_ES_URL` / `QA4_ES_USER` / `QA4_ES_PASSWORD` / `QA4_ES_VERIFY` | ES；VERIFY 默认 1 |
 | `QA4_NEO4J_URI` / `QA4_NEO4J_USER` / `QA4_NEO4J_PASSWORD` | Neo4j |

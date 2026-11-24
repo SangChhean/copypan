@@ -1644,6 +1644,45 @@ def apply_rule_plan(
         out.skip_llm = True
         return out
 
+    # ---- 2c 进展（A 正向 / B 剥修饰语 / C 问题中篇题；晚于汇集；零命中不短路）----
+    from advance.parse import match_advance_question
+    from advance.query import resolve_advance
+
+    adv_topic = match_advance_question(question_for_refs)
+    if adv_topic:
+        adv_res = resolve_advance(
+            question_for_refs,
+            adv_topic,
+            lookups=getattr(deps, "lookups", None) if deps else None,
+        )
+        if adv_res.hits:
+            tip = adv_res.tip or (
+                f"按篇题匹配：{adv_res.topic}"
+                if adv_res.match_path != "C"
+                else "问题中出现的篇题"
+            )
+            out.rule_hits.append(
+                {
+                    "kind": "advance",
+                    "topic": adv_res.topic or adv_topic,
+                    "hits": len(adv_res.hits),
+                    "mode": adv_res.mode,
+                    "match_path": adv_res.match_path,
+                }
+            )
+            out.plan = Plan(
+                main_type=QType.发展.value,
+                source="advance_rule",
+                complex=False,
+                subquestions=[
+                    SubQuestion(text=question_for_refs, qtype=QType.发展.value)
+                ],
+                understanding=tip,
+                locator=Locator(advance_topic=adv_res.topic or adv_topic),
+            )
+            out.skip_llm = True
+            return out
+
     # ---- 3 歌词（用原始输入）----
     # 非纯出处已命中经文/诗歌时：仅当「强档提示 + find_lyrics=found」才改走歌词；
     # too_short / too_common / not_found 仍交模型（保留 rule_hits）。
