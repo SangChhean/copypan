@@ -384,7 +384,8 @@ class TestMatchModes(unittest.TestCase):
 
         reset_cache()
         p = topic_notes_params()
-        self.assertEqual(p["max_exact"], 10)
+        # ≤0 表示不设上限（retrieval.json 默认 0）
+        self.assertEqual(p["max_exact"], 0)
         self.assertEqual(p["near_k"], 5)
 
     def test_search_blocks_no_series_in_html(self):
@@ -564,6 +565,17 @@ class TestBaseTitleGrouping(unittest.TestCase):
         self.assertEqual(len(cores2), 12)
         self.assertTrue(all(c.startswith("超大组") for c in cores2))
         self.assertNotIn("超大旁", cores2)
+
+        # max_exact≤0：不设上限，后续组也进入
+        with patch.object(
+            tn_mod,
+            "topic_notes_params",
+            return_value={"max_exact": 0, "near_k": 5, "scroll_size": 1000},
+        ):
+            r3 = match_topic_to_messages(cat, "试验")
+        cores3 = [m.core for m in r3["messages"]]
+        self.assertEqual(len(cores3), 3 + 8 + 1)
+        self.assertIn("试验丙", cores3)
 
     def test_cross_series_same_base_title_grouped(self):
         """两个系列各一篇「生命的话」→ 相邻成组。"""

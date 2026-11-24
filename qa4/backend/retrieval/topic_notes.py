@@ -3,7 +3,7 @@
 
 数据源：本地 map_note_json（一篇一文件，含 b_read）；启动预建读文件。
 匹配：四档相关度；同 base（去「第N篇」与末尾（一）（二））跨系列归组；
-组内按系列号/分篇/篇号；按组累加至 max_exact（不拆组，第 1 组整组保留）；皆无 tip_only。
+组内按系列号/分篇/篇号；按组累加（max_exact≤0 不设上限；>0 时不拆组，第 1 组整组保留）；皆无 tip_only。
 ES qa4_map_note 仅供通用检索，本路径不依赖。
 """
 
@@ -68,9 +68,9 @@ class AssembleError(ValueError):
 def topic_notes_params(cfg: Optional[dict] = None) -> dict[str, Any]:
     p = params(cfg)
     raw = dict(p.get("topic_notes") or {})
-    # max_exact：按匹配度排序后的输出上限；near_k 保留兼容，不再用于近邻 tip
+    # max_exact：≤0 不设上限；>0 为按组累加上限。near_k 保留兼容，不再用于近邻 tip
     return {
-        "max_exact": int(raw.get("max_exact", 10)),
+        "max_exact": int(raw.get("max_exact", 0)),
         "near_k": int(raw.get("near_k", 5)),
         "scroll_size": int(raw.get("scroll_size", 1000)),
     }
@@ -768,13 +768,14 @@ def _pick_messages_by_groups(
         groups.append((_group_sort_key(members, best_tier), members))
     groups.sort(key=lambda x: x[0])
 
-    max_n = max(1, int(max_exact))
+    unlimited = int(max_exact) <= 0
+    max_n = 0 if unlimited else max(1, int(max_exact))
     picked: list[MapNoteMessage] = []
     for i, (_gk, members) in enumerate(groups):
         if i == 0:
             picked.extend(members)
             continue
-        if len(picked) + len(members) > max_n:
+        if not unlimited and len(picked) + len(members) > max_n:
             break
         picked.extend(members)
     return picked
@@ -789,7 +790,7 @@ def match_topic_to_messages(
     """返回 {mode, messages, extra_titles, tip, ...}。mode=hit|none。
 
     同 base（去「第N篇」与末尾（一）（二））归组；组内系列/篇号；
-    组序按匹配度档位；按组累加至 max_exact（不拆组，第 1 组整组保留）。
+    组序按匹配度档位；按组累加（max_exact≤0 不设上限；>0 时不拆组，第 1 组整组保留）。
     """
     tn = topic_notes_params(cfg)
     topic = clean_topic(topic)
@@ -830,7 +831,7 @@ def match_topic_to_messages(
         meta["tip"] = tip
         return {"mode": "none", "messages": [], "extra_titles": [], "near": [], "tip": tip, "meta": meta}
 
-    max_n = max(1, int(tn["max_exact"]))
+    max_n = int(tn["max_exact"])
     picked = _pick_messages_by_groups(scored, max_exact=max_n)
     meta["match_mode"] = "hit"
     meta["hit_total"] = len(scored)
