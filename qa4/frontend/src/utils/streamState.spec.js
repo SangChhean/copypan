@@ -34,6 +34,8 @@ import {
   MAP_NOTE_UI,
   defaultMapNoteExpandedIndices,
   isMapNoteDirect,
+  isCollectionIntent,
+  showMinistryDisclaimer,
 } from './streamState.js'
 
 describe('streamState', () => {
@@ -681,6 +683,61 @@ describe('streamState', () => {
     expect(s.text).toBe('')
     expect(s.tokens).toEqual([])
     expect(s.invalidated).toBe(true)
+  })
+
+  it('collection_data_payload', () => {
+    let s = createStreamState()
+    s = applyEvent(s, {
+      event: 'collection_data',
+      data: {
+        topic: '国度',
+        total: 2,
+        tip: '',
+        need_topic: false,
+        groups: [{ group: 1, label: '倪', count: 2, items: [{ id: 'a', book_title: '甲', message_title: '乙' }] }],
+      },
+    })
+    expect(s.collectionData.topic).toBe('国度')
+    expect(s.collectionData.total).toBe(2)
+    expect(s.collectionData.groups[0].count).toBe(2)
+  })
+
+  it('collection_data_zero_tip', () => {
+    let s = createStreamState()
+    s = applyEvent(s, {
+      event: 'collection_data',
+      data: {
+        topic: '生命读经',
+        total: 0,
+        tip: '请输入具体的主题',
+        need_topic: true,
+        groups: [],
+      },
+    })
+    expect(s.collectionData.need_topic).toBe(true)
+    expect(s.collectionData.tip).toContain('具体的主题')
+  })
+
+  it('collection_card_hides_ministry_disclaimer', () => {
+    const m = {
+      intent: 'collection',
+      collectionData: {
+        topic: '锆',
+        total: 0,
+        tip: '书名和篇题中没有找到「锆」。',
+        groups: [],
+      },
+      plain: '书名和篇题中没有找到「锆」。',
+    }
+    expect(isCollectionIntent(m)).toBe(true)
+    expect(showMinistryDisclaimer(m)).toBe(false)
+    // 一般问答含「」仍显示
+    expect(
+      showMinistryDisclaimer({
+        plain: '衔接语。「职事原文」继续。',
+        plan: { main_type: '一般' },
+      }),
+    ).toBe(true)
   })
 
   it('done_citations_render_superscripts', () => {

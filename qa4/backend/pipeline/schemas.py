@@ -97,6 +97,8 @@ class Locator(BaseModel):
     note_book_no: Optional[int] = None
     # 单节第 N 条注解（notes_rule 注N）；None=该节全部注解
     note_num: Optional[int] = None
+    # 汇集主题（collection_rule）
+    collection_topic: Optional[str] = None
 
 
 class SubQuestion(BaseModel):

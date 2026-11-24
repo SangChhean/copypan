@@ -1290,6 +1290,7 @@ def apply_rule_plan(
     bible = bible if bible is not None else getattr(deps, "bible", None)
 
     # ---- 0 生命读经（须含「生命读经」+唯一书名+篇号；先于经文以免书名被经文规则吞掉）----
+    # 汇集放在生命读经/节期/注解/经文/诗歌之后，避免抢占已有定向通道。
     life_hit = match_life_locator(question_for_refs)
     if life_hit:
         book_title, msg_n, aliases = life_hit
@@ -1619,6 +1620,29 @@ def apply_rule_plan(
             out.plan = _plan_hymn(question_for_refs, h_refs)
             out.skip_llm = True
             return out
+
+    # ---- 2b 汇集（主题书名/篇题列表；跳过模型；晚于生命读经/节期/经文/诗歌）----
+    from collection.parse import match_collection_question
+
+    coll_topic = match_collection_question(question_for_refs)
+    # None=非汇集；""=汇集但主题空（提示请输入具体主题）
+    if coll_topic is not None:
+        out.rule_hits.append({"kind": "collection", "topic": coll_topic})
+        tip_u = (
+            f"规则识别汇集主题：{coll_topic}"
+            if coll_topic
+            else "规则识别汇集，主题为空"
+        )
+        out.plan = Plan(
+            main_type=QType.汇集.value,
+            source="collection_rule",
+            complex=False,
+            subquestions=[SubQuestion(text=question_for_refs, qtype=QType.汇集.value)],
+            understanding=tip_u,
+            locator=Locator(collection_topic=coll_topic),
+        )
+        out.skip_llm = True
+        return out
 
     # ---- 3 歌词（用原始输入）----
     # 非纯出处已命中经文/诗歌时：仅当「强档提示 + find_lyrics=found」才改走歌词；

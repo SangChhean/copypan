@@ -96,6 +96,9 @@ class Settings:
     map_note_json_dir: Path = field(
         default_factory=lambda: _QA4_ROOT / "data" / "map_note_json"
     )
+    collection_dir: Path = field(
+        default_factory=lambda: _QA4_ROOT / "data" / "collection"
+    )
     graph_annotations_dir: Path = field(
         default_factory=lambda: _QA4_ROOT / "data" / "graph_annotations"
     )
@@ -276,6 +279,11 @@ def get_settings(*, require_runtime: bool = False) -> Settings:
             Path(_get("QA4_MAP_NOTE_JSON_DIR") or "")
             if _get("QA4_MAP_NOTE_JSON_DIR")
             else data_dir / "map_note_json"
+        ),
+        collection_dir=(
+            Path(_get("QA4_COLLECTION_DIR") or "")
+            if _get("QA4_COLLECTION_DIR")
+            else data_dir / "collection"
         ),
         graph_annotations_dir=(
             Path(_get("QA4_GRAPH_ANNOTATIONS_DIR") or "")

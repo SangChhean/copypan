@@ -1,6 +1,7 @@
 /**
  * qa4 SSE / 事件流状态机（纯函数，便于 vitest）。
- * 事件：step / plan / token / direct / verse_data / topic_notes_data / hymn_data / choose / done / error / heartbeat
+ * 事件：step / plan / token / direct / verse_data / topic_notes_data / hymn_data /
+ *       collection_data / choose / done / error / heartbeat
  *
  * 契约：done 正文在后端字段 `answer`（含引文核对后的〔未核实〕）；
  * 前端兼容 `answer_text` 别名。
@@ -17,6 +18,7 @@ export function createStreamState() {
     verseData: null,
     topicNotesData: null,
     hymnData: null,
+    collectionData: null,
     choose: null,
     done: null,
     error: null,
@@ -54,6 +56,8 @@ export function applyEvent(state, ev) {
     next.topicNotesData = ev.data !== undefined ? ev.data : ev
   } else if (type === 'hymn_data') {
     next.hymnData = ev.data !== undefined ? ev.data : ev
+  } else if (type === 'collection_data') {
+    next.collectionData = ev.data !== undefined ? ev.data : ev
   } else if (type === 'choose') {
     next.choose = ev
   } else if (type === 'error') {
@@ -287,12 +291,17 @@ export function isTipOnlyAnswer(m) {
   return false
 }
 
+/** 汇集结构化结果（含 tip/清单）不走普通答案栏。 */
+export function isCollectionIntent(m) {
+  return !!(m && m.intent === 'collection' && m.collectionData)
+}
+
 /**
  * 答案底部语言栏：由 availableAnswerLangs 决定（诗歌仅简繁等）。
  * 提示型一律不显示。
  */
 export function showAnswerLangBar(m) {
-  if (!m || isTipOnlyAnswer(m)) return false
+  if (!m || isTipOnlyAnswer(m) || isCollectionIntent(m)) return false
   // 延迟 import 避免循环：hymnUi → 不依赖 streamState 的 tip 判断时由调用方传入
   // 这里内联诗歌/内容条件，与 hymnUi.availableAnswerLangs 保持一致
   if (m.intent === 'hymn') {
@@ -312,7 +321,7 @@ export function showAnswerLangBar(m) {
  * 提示型一律不显示。
  */
 export function showTtsButton(m) {
-  if (!m || isTipOnlyAnswer(m)) return false
+  if (!m || isTipOnlyAnswer(m) || isCollectionIntent(m)) return false
   if (m.intent === 'hymn') return false
   if (directHasReadingJsonHtml(m.directs)) {
     if (directIsFeastHtml(m.directs)) return false
@@ -328,6 +337,8 @@ export function showTtsButton(m) {
 export function showMinistryDisclaimer(m) {
   if (!m || m.loading || m.error) return false
   if (isTipOnlyAnswer(m)) return false
+  // 汇集清单 / 零命中 /「请输入具体的主题」卡片不显示职事衔接语说明
+  if (isCollectionIntent(m)) return false
   if (m.bibleDisplay && m.bibleDisplay.hide_ministry && !String(m.plain || '').trim()) return false
   const plain = String(m.plainDisplay || m.plain || '').trim()
   if (!plain) return false

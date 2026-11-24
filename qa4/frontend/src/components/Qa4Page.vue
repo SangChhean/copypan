@@ -119,8 +119,13 @@
               :generating="m.hymnGenerating"
               :show-ministry="!!(m.html || m.hymnGenerating)"
             />
+            <CollectionMessage
+              v-if="m.intent === 'collection' && m.collectionData"
+              :data="m.collectionData"
+              @open="openCollectionReader"
+            />
             <div
-              v-if="m.directHtml && m.intent !== 'bible' && m.intent !== 'hymn'"
+              v-if="m.directHtml && m.intent !== 'bible' && m.intent !== 'hymn' && m.intent !== 'collection'"
               class="direct"
               @click="onDirectClick($event, m)"
               v-html="m.directHtml"
@@ -148,7 +153,7 @@
               {{ m.notFoundMsg }}
             </div>
             <div
-              v-if="displayHtml(m) && !m.notFoundMsg && m.intent !== 'hymn'"
+              v-if="displayHtml(m) && !m.notFoundMsg && m.intent !== 'hymn' && m.intent !== 'collection'"
               class="qa-answer-body"
               :data-msg-id="m.id"
               :class="{ 'qa-answer-fade': m.currentLang && m.currentLang !== 'zh' }"
@@ -382,6 +387,11 @@
         >问</a-button>
       </div>
     </footer>
+    <CollectionReader
+      :open="!!readerOpen"
+      :message-id="readerMessageId"
+      @close="closeCollectionReader"
+    />
   </div>
 </template>
 
@@ -405,6 +415,8 @@ import {
 } from '../utils/qa4Api.js'
 import BibleMessage from './BibleMessage.vue'
 import HymnMessage from './HymnMessage.vue'
+import CollectionMessage from './CollectionMessage.vue'
+import CollectionReader from './CollectionReader.vue'
 import {
   createStreamState,
   applyEvent,
@@ -443,6 +455,7 @@ import {
   QA_SCROLL_MARGIN_TOP,
 } from '../utils/chatScroll.js'
 import { hymnPlainForCopy, langOptionsForMessage } from '../utils/hymnUi.js'
+import { collectionPlainForCopy } from '../utils/collectionUi.js'
 
 /** 当前问答打字机；新问题 / 卸载时 clear。 */
 let activeTypewriter = null
@@ -513,7 +526,21 @@ const loading = ref(false)
 const dailyUsage = ref({ used: 0, limit: 0 })
 const currentUsername = ref(getUsername())
 const mainEl = ref(null)
+const readerOpen = ref(false)
+const readerMessageId = ref('')
 let seq = 1
+
+function openCollectionReader(item) {
+  const mid = item && item.id ? String(item.id) : ''
+  if (!mid) return
+  readerMessageId.value = mid
+  readerOpen.value = true
+}
+
+function closeCollectionReader() {
+  readerOpen.value = false
+  readerMessageId.value = ''
+}
 
 const examples = [
   '神的经纶的中心是什么？',
@@ -733,6 +760,7 @@ async function submit() {
     bibleGenerating: false,
     hymnData: null,
     hymnGenerating: false,
+    collectionData: null,
     choose: null,
     doneMeta: null,
     tipOnly: false,
@@ -870,6 +898,14 @@ async function submit() {
         asst.hymnGenerating = true
         asst.hymnData = st.hymnData
       }
+      if (ev.event === 'collection_data') {
+        asst.intent = 'collection'
+        asst.collectionData = st.collectionData || ev.data || null
+        if (!firstTokenReceived) {
+          firstTokenReceived = true
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
+        }
+      }
       if (ev.event === 'choose') asst.choose = ev
       if (ev.event === 'error') {
         if (ev.invalidate_streamed) {
@@ -970,7 +1006,43 @@ function onDirectClick(e, m) {
   m.directHtml = renderMessageDirectHtml(m)
 }
 
+async function writeClipboardText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch (_) {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      return !!ok
+    } catch {
+      return false
+    }
+  }
+}
+
 async function copyAnswer(m) {
+  // 汇集：整份目录清单（不受折叠影响）；零命中/需主题复制 tip
+  if (m.intent === 'collection' && m.collectionData) {
+    const t = collectionPlainForCopy(m.collectionData)
+    const ok = await writeClipboardText(t)
+    if (!ok) {
+      message.error('复制失败')
+      return
+    }
+    m.copied = true
+    setTimeout(() => {
+      m.copied = false
+    }, 1500)
+    return
+  }
   let body = displayPlain(m)
   // 话题注解 / reading_json：复制全部篇完整正文（不受折叠影响）
   if (directHasReadingJsonHtml(m.directs) || (m.directs || []).some(isMapNoteDirect)) {

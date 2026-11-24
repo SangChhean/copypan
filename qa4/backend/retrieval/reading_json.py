@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """主站 reading_json 加载器：按 id 读篇、现算 level、节期 (年,码) 索引。
 
-目录：QA4_READING_JSON_DIR，默认 {data_dir}/reading_json（含 life/、feasts/）。
+目录：QA4_READING_JSON_DIR，默认 {data_dir}/reading_json（含 life/、feasts/、cwwl/、cwwn/）。
 不依赖 ES；目录或文件缺失时抛 ReadingJsonError（明确文案），不崩溃。
 """
 from __future__ import annotations
@@ -105,32 +105,55 @@ def _kind_from_id(msg_id: str) -> str:
         return "life"
     if mid.startswith("feasts_"):
         return "feasts"
+    if mid.startswith("cwwl_"):
+        return "cwwl"
+    if mid.startswith("cwwn_"):
+        return "cwwn"
     return "feasts"
 
 
 def _subdir_for_id(msg_id: str) -> str:
-    return "life" if _kind_from_id(msg_id) == "life" else "feasts"
+    return _kind_from_id(msg_id)
+
+
+def message_filename(msg_id: str) -> str:
+    """磁盘文件名：id 中的 # 换成 _（Windows 合法；与汇集 build 约定一致）。"""
+    mid = str(msg_id or "").strip().replace("#", "_")
+    return f"{mid}.json"
 
 
 def message_path(root: Path, msg_id: str) -> Path:
     mid = str(msg_id or "").strip()
-    return Path(root) / _subdir_for_id(mid) / f"{mid}.json"
+    return Path(root) / _subdir_for_id(mid) / message_filename(mid)
 
 
 def _attach_levels(doc: dict[str, Any]) -> dict[str, Any]:
-    """读取时现算 level；同一下标的 en 沿用 zh 的 level（写入块上，不改磁盘）。"""
+    """读取时定 level：优先块上 src_level（cwwl 源 heading_N），否则现算。
+
+    同一下标的 en 沿用 zh 的 level（写入块上，不改磁盘）。
+    """
     kind = str(doc.get("kind") or _kind_from_id(str(doc.get("id") or "")))
-    level_kind = "life" if kind == "life" else "feast"
+    # 文集正文层级算法与生命读经相同（按中文行首编号）
+    level_kind = "life" if kind in {"life", "cwwl", "cwwn"} else "feast"
     blocks = doc.get("blocks")
     if not isinstance(blocks, list):
         return doc
     for b in blocks:
         if not isinstance(b, dict):
             continue
-        zh = str(b.get("zh") or "")
-        en = str(b.get("en") or "")
-        es_type = str(b.get("type") or "") or None
-        lv = int(block_level(zh=zh, en=en, es_type=es_type, kind=level_kind))
+        src = b.get("src_level")
+        if src is not None and str(src).strip() != "":
+            try:
+                lv = int(src)
+            except (TypeError, ValueError):
+                lv = None
+        else:
+            lv = None
+        if lv is None:
+            zh = str(b.get("zh") or "")
+            en = str(b.get("en") or "")
+            es_type = str(b.get("type") or "") or None
+            lv = int(block_level(zh=zh, en=en, es_type=es_type, kind=level_kind))
         b["level"] = lv
         # 明示：en 与 zh 同级（便于后续渲染；值相同）
         b["level_en"] = lv

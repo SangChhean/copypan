@@ -17,7 +17,14 @@ _BACKEND = Path(__file__).resolve().parent
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-from api import admin_routes, auth_routes, feedback_routes, media_routes, qa as qa_routes
+from api import (
+    admin_routes,
+    auth_routes,
+    feedback_routes,
+    media_routes,
+    qa as qa_routes,
+    reading_routes,
+)
 from config import Settings, assert_dev_autologin_safe, get_settings
 from core.auth import AuthStore
 from core.es_client import EsClient
@@ -181,6 +188,7 @@ def create_app(
     app.include_router(admin_routes.router)
     app.include_router(qa_routes.router)
     app.include_router(media_routes.router)
+    app.include_router(reading_routes.router)
 
     return app
 

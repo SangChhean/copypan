@@ -222,6 +222,18 @@ export async function sendFeedback(requestId, rating) {
   return data
 }
 
+/** 汇集点开：按篇 id 取三语 HTML（不连 ES）。 */
+export async function fetchReadingMessage(id) {
+  const mid = String(id || '').trim()
+  if (!mid) throw new Error('缺少篇 id')
+  const r = await fetch(`/api/reading/message?id=${encodeURIComponent(mid)}`, {
+    headers: { Authorization: `Bearer ${getToken()}` },
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(extractApiError(data, '读取失败'))
+  return data
+}
+
 /** 三语：简体原文在前端本地切；繁/英调后端。 */
 export async function translateAnswer({ text, sources = [], targetLang, question = '', cacheKey = '' }) {
   const r = await fetch('/api/translate', {

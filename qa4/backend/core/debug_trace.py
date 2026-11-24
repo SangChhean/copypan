@@ -36,6 +36,7 @@ _RULE_SOURCES = {
     "feast_rule": "feast_rule",
     "hymn_rule": "hymn_rule",
     "lyrics_rule": "lyrics_rule",
+    "collection_rule": "collection_rule",
 }
 
 # 输出安全：若误混入密钥样式则替换
@@ -163,6 +164,7 @@ def _path_lines(ctx: Any) -> list[str]:
     lines: list[str] = []
     plan = getattr(ctx, "plan", None)
     main = str(getattr(plan, "main_type", "") or "")
+    src = str(getattr(plan, "source", "") or "")
     timings = dict(getattr(ctx, "timings_ms", None) or {})
     steps = dict(getattr(ctx, "steps", None) or {})
     targeted = getattr(ctx, "targeted", None) or {}
@@ -196,6 +198,8 @@ def _path_lines(ctx: Any) -> list[str]:
                 )
         except Exception:
             lines.append("  索引：状态未知")
+    elif src == "collection_rule" or main == "汇集":
+        lines.append("路径：汇集（书名/篇题列表）")
     elif main in {"经文", "注解", "诗歌", "生命读经", "节期纲目"}:
         lines.append(f"路径：定向直出（{main}）")
     else:

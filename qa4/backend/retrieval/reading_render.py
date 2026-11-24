@@ -262,4 +262,62 @@ def _book_title_from_doc(doc: dict[str, Any]) -> str:
         t = str(b.get("text") or "").strip()
         if t.endswith("生命读经") and t != "生命读经":
             return t
-    return ""
+    return str(doc.get("book_title") or "")
+
+
+def reading_doc_to_payload(doc: dict[str, Any]) -> dict[str, Any]:
+    """汇集点开阅读：三语 HTML + 小标题目录元数据（不连 ES）。"""
+    kind = str(doc.get("kind") or "")
+    if kind == "feasts":
+        block = feast_doc_to_block(doc)
+    else:
+        block = life_doc_to_block(doc)
+        if not block.get("book_title"):
+            block["book_title"] = str(doc.get("book_title") or "")
+        if not block.get("message_title"):
+            block["message_title"] = str(doc.get("message_title") or "")
+            if not block["message_title"]:
+                for b in doc.get("blocks") or []:
+                    if isinstance(b, dict) and b.get("type") == "title":
+                        block["message_title"] = str(b.get("zh") or "")
+                        break
+    headings: list[dict[str, Any]] = []
+    for b in doc.get("blocks") or []:
+        if not isinstance(b, dict) or str(b.get("type") or "") != "heading":
+            continue
+        zh = str(b.get("zh") or "").strip()
+        if not zh:
+            continue
+        lv = b.get("level")
+        if lv is None:
+            lv = b.get("src_level") or 1
+        # 与正文同一套取字：zh 原文；zh_tw 走 _block_text→to_traditional；en 原字段（无则前端回落 zh）
+        zh_tw, _ = _block_text(b, "zh_tw")
+        headings.append(
+            {
+                "i": b.get("i"),
+                "level": int(lv or 1),
+                "zh": zh,
+                "zh_tw": zh_tw,
+                "en": str(b.get("en") or ""),
+            }
+        )
+    return {
+        "id": str(doc.get("id") or block.get("id") or ""),
+        "kind": kind,
+        "book_title": str(block.get("book_title") or doc.get("book_title") or ""),
+        "message_title": str(
+            block.get("message_title") or doc.get("message_title") or ""
+        ),
+        "message_number": int(
+            block.get("message_number") or doc.get("message_number") or 0
+        ),
+        "html": block.get("html") or block.get("html_zh") or "",
+        "html_zh": block.get("html_zh") or "",
+        "html_zh_tw": block.get("html_zh_tw") or "",
+        "html_en": block.get("html_en") or "",
+        "headings": headings,
+        "block_count": len(doc.get("blocks") or []),
+        "content_type": "html",
+        "source": block.get("source") or "reading_json",
+    }

@@ -29,6 +29,41 @@ from pipeline.schemas import TARGETED_TYPES, Answer
 logger = logging.getLogger("qa4.pipeline")
 
 
+def _collection_data_payload(coll: Any, *, topics: Optional[list[str]] = None) -> dict[str, Any]:
+    """结构化汇集清单事件载荷。"""
+    tip = str(getattr(coll, "tip", "") or "").strip()
+    topic = str(getattr(coll, "topic", "") or "")
+    tlist = [str(t).strip() for t in (topics or []) if str(t).strip()]
+    if not tlist and topic:
+        # 兼容规则单主题 / 已拼好的 A」「B
+        tlist = [p for p in topic.split("」「") if p]
+    return {
+        "topic": topic,
+        "topics": tlist,
+        "total": int(getattr(coll, "total", 0) or 0),
+        "need_topic": bool(getattr(coll, "need_topic", False)),
+        "tip": tip,
+        "groups": [
+            {
+                "group": g.group,
+                "label": g.label,
+                "count": g.count,
+                "items": [
+                    {
+                        "id": it.id,
+                        "kind": it.kind,
+                        "book_title": it.book_title,
+                        "message_title": it.message_title,
+                        "message_number": it.message_number,
+                    }
+                    for it in g.items
+                ],
+            }
+            for g in (getattr(coll, "groups", None) or [])
+        ],
+    }
+
+
 def _done_payload(ctx: RequestContext) -> dict[str, Any]:
     from core.pricing import estimate_total_cost_usd
 
@@ -142,6 +177,30 @@ async def run_pipeline(
         # ---- 1 入口缓存 ----
         yield step_event(1, "开始")
         hit = step01_entry.cache_lookup(ctx, deps)
+        # 汇集须发 collection_data；旧缓存（含曾被模型标成「汇集」的）一律忽略
+        if hit:
+            ignore = False
+            if hit.get("plan"):
+                try:
+                    from pipeline.schemas import Plan as _Plan
+
+                    _p = _Plan.model_validate(hit["plan"])
+                    if getattr(_p, "source", None) == "collection_rule" or (
+                        getattr(_p, "main_type", None) == "汇集"
+                    ):
+                        ignore = True
+                except Exception:
+                    pass
+            if not ignore:
+                try:
+                    from collection.parse import match_collection_question
+
+                    if match_collection_question(ctx.question_orig):
+                        ignore = True
+                except Exception:
+                    pass
+            if ignore:
+                hit = None
         ctx.record(1, cache_lookup=bool(hit), history=bool(ctx.history))
         if hit:
             ctx.cache_hit = True
@@ -247,9 +306,132 @@ async def run_pipeline(
             yield _done_payload(ctx)
             return
 
-        targeted = ctx.plan.main_type in TARGETED_TYPES
+        # ---- 汇集（规则短路）：只出结构化列表，不调模型、不连 ES ----
+        if (ctx.plan.source or "") == "collection_rule":
+            ctx.record(4, skipped=True, reason="collection_rule")
+            ctx.record(5, skipped=True, reason="collection_rule")
+            yield step_event(6, "开始")
+            topic = ""
+            if ctx.plan.locator and getattr(ctx.plan.locator, "collection_topic", None):
+                topic = str(ctx.plan.locator.collection_topic or "").strip()
+            try:
+                from collection.query import query_collection
 
-        if targeted:
+                coll = query_collection(topic)
+                tip = str(getattr(coll, "tip", "") or "").strip()
+                yield {
+                    "event": "collection_data",
+                    "data": _collection_data_payload(
+                        coll, topics=[topic] if topic else []
+                    ),
+                }
+                if tip:
+                    ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                ctx.record(
+                    6,
+                    collection=True,
+                    topic=topic,
+                    total=coll.total,
+                    need_topic=bool(getattr(coll, "need_topic", False)),
+                    groups={g.group: g.count for g in coll.groups},
+                )
+            except Exception as e:
+                tip = f"汇集篇目不可用（{type(e).__name__}）"
+                ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                ctx.not_found = True
+                ctx.record(6, collection=True, error=type(e).__name__)
+                yield {
+                    "event": "collection_data",
+                    "data": {
+                        "topic": topic,
+                        "topics": [topic] if topic else [],
+                        "total": 0,
+                        "groups": [],
+                        "tip": tip,
+                        "need_topic": False,
+                        "error": tip,
+                    },
+                }
+            yield step_event(6, "完成")
+            ctx.record(7, skipped=True, reason="collection_rule")
+            yield step_event(8, "开始")
+            if not (ctx.answer and str(ctx.answer.text or "").strip()):
+                ctx.answer = Answer(text="", premise_note=ctx.plan.understanding)
+            ctx.record(8, skipped=True, reason="collection_rule", skip_llm=True, collection=True)
+            yield step_event(8, "完成")
+        # ---- 汇集（模型分类）：第1层取词作主题 → 同清单路径，不再推荐词/检索/把关/回答 ----
+        elif (ctx.plan.main_type or "") == "汇集":
+            yield step_event(4, "开始")
+            ctx.layers = await timed(ctx, 4, step04_layer1.run(ctx, deps), await _budget(4))
+            yield step_event(4, "完成")
+
+            from collection.parse import filter_collection_topics, format_collection_topic_field
+            from collection.query import query_collection_topics
+            from pipeline.schemas import Locator
+
+            layer_words: list[str] = []
+            for layer in ctx.layers or []:
+                layer_words.extend(list(getattr(layer, "layer1", None) or []))
+            topics = filter_collection_topics(layer_words)
+            topic_field = format_collection_topic_field(topics)
+            if topics:
+                ctx.plan.understanding = f"模型识别汇集主题：{'、'.join(topics)}"
+            else:
+                ctx.plan.understanding = "模型识别汇集，但未能抽出主题"
+            ctx.plan.locator = Locator(collection_topic=topic_field)
+
+            ctx.record(5, skipped=True, reason="collection_model")
+            yield step_event(6, "开始")
+            try:
+                coll = query_collection_topics(topics)
+                tip = str(getattr(coll, "tip", "") or "").strip()
+                yield {
+                    "event": "collection_data",
+                    "data": _collection_data_payload(coll, topics=topics),
+                }
+                if tip:
+                    ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                ctx.record(
+                    6,
+                    collection=True,
+                    collection_via="model",
+                    topics=topics,
+                    topic=topic_field,
+                    total=coll.total,
+                    need_topic=bool(getattr(coll, "need_topic", False)),
+                    groups={g.group: g.count for g in coll.groups},
+                )
+            except Exception as e:
+                tip = f"汇集篇目不可用（{type(e).__name__}）"
+                ctx.answer = Answer(text=tip, premise_note=ctx.plan.understanding)
+                ctx.not_found = True
+                ctx.record(6, collection=True, collection_via="model", error=type(e).__name__)
+                yield {
+                    "event": "collection_data",
+                    "data": {
+                        "topic": topic_field,
+                        "topics": topics,
+                        "total": 0,
+                        "groups": [],
+                        "tip": tip,
+                        "need_topic": False,
+                        "error": tip,
+                    },
+                }
+            yield step_event(6, "完成")
+            ctx.record(7, skipped=True, reason="collection_model")
+            yield step_event(8, "开始")
+            if not (ctx.answer and str(ctx.answer.text or "").strip()):
+                ctx.answer = Answer(text="", premise_note=ctx.plan.understanding)
+            ctx.record(
+                8,
+                skipped=True,
+                reason="collection_model",
+                skip_llm=True,
+                collection=True,
+            )
+            yield step_event(8, "完成")
+        elif ctx.plan.main_type in TARGETED_TYPES:
             # 跳过 4、5、7
             ctx.record(4, skipped=True)
             ctx.record(5, skipped=True)
