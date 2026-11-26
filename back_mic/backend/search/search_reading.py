@@ -1,4 +1,5 @@
 import re
+from elasticsearch import NotFoundError
 from es_config import es
 
 
@@ -99,8 +100,39 @@ def get_data(index, sres):
     return data
 
 
+# 倪柝声文集「书名」类结果带的 id 是 cwwn_2_6（下划线），阅读索引里存的是 cwwn_2-6（连字符）
+_CWWN_BOOK_ID = re.compile(r"^(cwwn_\d+)_(\d+)$")
+
+
+def _alt_refid(refid):
+    m = _CWWN_BOOK_ID.match(refid or "")
+    return "%s-%s" % (m.group(1), m.group(2)) if m else None
+
+
 def search_reading(refid):
+    try:
+        return es.get(index="pan_reading", id=refid)
+    except NotFoundError:
+        alt = _alt_refid(refid)
+        if not alt:
+            raise
+        return es.get(index="pan_reading", id=alt)
 
-    sres = es.get(index="pan_reading", id=refid)
 
-    return sres
+# 阅读索引里文章只有 title / heading / text 三种行，没有单独的「大纲」类型；
+# 「只看大纲」取其中的标题类行（与阅读弹窗「只看标题」同一口径），用 {type, text} 列表返回
+_OUTLINE_TYPES = {"title", "heading", "ot1", "ot2", "ot3", "bible_reading", "b_read", "bookname"}
+
+
+def search_outline(refid):
+    sres = search_reading(refid)
+    zh = (sres.get("_source") or {}).get("zh") or []
+    msg = []
+    for item in zh:
+        try:
+            text, typ = item[0], item[1]
+        except (TypeError, IndexError):
+            continue
+        if typ in _OUTLINE_TYPES:
+            msg.append({"type": typ, "text": text})
+    return {"msg": msg}

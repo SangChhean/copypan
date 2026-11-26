@@ -31,6 +31,8 @@ const results = ref([]);
 const total = ref(0);
 const currentPage = ref(1);
 const pageSize = ref(10);
+// 结果排序：r=相关性，ya=年代由早到晚，yd=年代由晚到早
+const sortMode = ref("r");
 const run = ref(false);
 const pageSizeOptions = ["10", "20", "30", "40", "50"];
 const inputDis = ref(false);
@@ -1759,6 +1761,7 @@ const onSearch = (inp) => {
   let formData = new FormData();
   formData.append("input", input);
   formData.append("args", args);
+  formData.append("sort", sortMode.value);
 
   let token = localStorage.getItem("token") || null;
   axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
@@ -1797,6 +1800,11 @@ const openmsg = (val) => {
 const onChangePage = (page, pageSize) => {
   onSearch("");
 };
+
+watch(sortMode, () => {
+  currentPage.value = 1;
+  if (inputVar.value.trim() && selVar2.value != "m") onSearch("");
+});
 
 const showSizeChange = (current, size) => {
   onSearch("");
@@ -1841,9 +1849,11 @@ const copyTextAndChnageIcon = (val, id) => {
 
 const addTag = (val) => {
   let arr = [];
+  if (!val || !val.length) return val;
+  // 书名级结果只带「查看目录」，保持原按钮；其 id 在后端对应到阅读索引
+  if (val[0][0] === "查看目录") return val;
   let cid = val[0][1];
   let index = cid.split("_")[0];
-  console.log(index);
   if (["life", "cwwn"].includes(index)) {
     arr.push(["查看整篇", cid]);
     arr.push(["只看大纲", cid + "-outline"]);
@@ -2359,6 +2369,15 @@ const onAISearch = async () => {
         </span>
       </template>
     </a-alert>
+    <div class="sort-bar">
+      <span class="sort-label">排序：</span>
+      <a-radio-group v-model:value="sortMode" size="small" button-style="solid">
+        <a-radio-button value="r">相关性</a-radio-button>
+        <a-radio-button value="ya">年代 由早到晚</a-radio-button>
+        <a-radio-button value="yd">年代 由晚到早</a-radio-button>
+      </a-radio-group>
+      <span v-if="sortMode !== 'r' && total > 1000" class="sort-tip">年代排序只针对相关度最高的前 1000 条</span>
+    </div>
     <a-divider style="margin: 10px 0"></a-divider>
     <div v-for="item in results" class="res">
       <div class="res-header">
@@ -3000,6 +3019,21 @@ const onAISearch = async () => {
   width: 80%;
   max-width: 1000px;
 }
+.sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.sort-label {
+  color: #555;
+}
+.sort-tip {
+  color: #999;
+  font-size: 12px;
+}
+
 .search-result {
   margin: 0 2em;
 }

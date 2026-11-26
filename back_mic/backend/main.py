@@ -22,7 +22,7 @@ from user.add_user import signup as signup_fun
 from user.changePass import change_pass
 from search.search import search as search_fun
 from search.search_map import search_cwws
-from search.search_reading import search_reading
+from search.search_reading import search_reading, search_outline
 from utils.jwt_op import jwt_decode
 from database.uplaod import up_load
 from response.excptions import ERR_403
@@ -201,9 +201,9 @@ def chanPass(username: str = Form(), old_pass: str = Form(), new_pass: str = For
 
 
 @api_router.post("/search", dependencies=[Depends(test_token)])
-def search(input: str = Form(), args: str = Form()):
+def search(input: str = Form(), args: str = Form(), sort: str = Form(default="r")):
     try:
-        result = search_fun(input, args)
+        result = search_fun(input, args, sort)
         if result is None:
             result = {"total": 0, "msg": []}
         return result
@@ -225,6 +225,14 @@ def get_map(refid: str = Form()):
         return search_reading(refid)
     except:
         pass
+
+
+@api_router.post("/outline", dependencies=[Depends(test_token)])
+def get_reading_outline(refid: str = Form()):
+    try:
+        return search_outline(refid)
+    except Exception:
+        return {"msg": []}
 
 
 @api_router.post("/kg_rag/bird_view/format_download", dependencies=[Depends(test_token)])

@@ -3,6 +3,7 @@ import { watch, computed, ref, onMounted, onUnmounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import { useStore } from "../../store/index";
 import axios from "axios";
+import { message } from "ant-design-vue";
 
 const { showMsgs, showMsgOpen, hilights, refid, openMsg } = storeToRefs(useStore());
 const leftWidth = ref(50);
@@ -66,7 +67,11 @@ const getMsg = () => {
   axios
     .post("/api/reading", formdata)
     .then((res) => {
-      let data = res.data["_source"];
+      let data = res.data && res.data["_source"];
+      if (!data) {
+        message.warning("没有找到这一篇的阅读内容");
+        return;
+      }
       resData.value = data;
       showMsgOpen.value = true;
       nextTick(() => {
@@ -74,7 +79,9 @@ const getMsg = () => {
         el.scrollTop = 0;
       });
     })
-    .catch((err) => {});
+    .catch((err) => {
+      message.error("阅读内容加载失败，请稍后再试");
+    });
 };
 
 const getOutline = () => {
@@ -83,13 +90,19 @@ const getOutline = () => {
   let token = localStorage.getItem("token") || null;
   axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
 
-  axios.post("/api/outline", formdata).then((res) => {
-    console.log(res.data);
-    if (res.data) {
-      outlines.value = res.data;
-      showOutlineOpen.value = true;
-    } else return;
-  });
+  axios
+    .post("/api/outline", formdata)
+    .then((res) => {
+      if (res.data && res.data.msg && res.data.msg.length) {
+        outlines.value = res.data;
+        showOutlineOpen.value = true;
+      } else {
+        message.warning("没有找到这一篇的大纲");
+      }
+    })
+    .catch(() => {
+      message.error("大纲加载失败，请稍后再试");
+    });
   console.log(refid.value);
 };
 
