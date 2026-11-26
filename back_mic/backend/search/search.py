@@ -12,11 +12,11 @@ def get_page(page, pageSize):
 # ---------- 年代排序 ----------
 # 先按相关性取前 SORT_WINDOW 条，再按年代重排后分页；窗口之外的结果不参与年代排序
 SORT_WINDOW = 1000
-_YEAR_ID = re.compile(r"^[a-z]+_((?:19|20)\d{2})(?=[-#_]|$)")
+_YEAR_ID = re.compile(r"^(?:cwwl|feasts)_((?:19|20)\d{2})(?=[-#_]|$)")
 
 
 def _sort_rank(doc_id):
-    """0=倪柝声文集（无年份，按辑、册），1=id 里带年份的（李常受文集等），2=没有年代信息。"""
+    """0=倪柝声文集（无年份，按辑、册），1=李常受文集/节期纲目（id 里带年份），2=其余没有年代的。"""
     if doc_id.startswith("cwwn"):
         return 0
     if _YEAR_ID.match(doc_id):
@@ -30,8 +30,9 @@ def _sort_nums(doc_id):
 
 
 def sort_hits_by_year(hits, desc=False):
-    """由早到晚：倪文集（辑、册）→ 带年份的（年、册、篇…）→ 无年代信息（保持相关性顺序）；
-    由晚到早：带年份的（倒序）→ 倪文集（倒序）→ 无年代信息。"""
+    """年代排序只对倪柝声文集、李常受文集、节期纲目有效，其余文集排在最后并保持相关性顺序。
+    由早到晚：倪文集（辑、册）→ 李文集/节期（年、册、篇…）→ 其余；
+    由晚到早：李文集/节期（倒序）→ 倪文集（倒序）→ 其余。"""
     groups = {0: [], 1: [], 2: []}
     for h in hits:
         groups[_sort_rank(h["_id"])].append(h)

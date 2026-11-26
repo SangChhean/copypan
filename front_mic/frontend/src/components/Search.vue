@@ -2376,7 +2376,6 @@ const onAISearch = async () => {
         <a-radio-button value="ya">年代 由早到晚</a-radio-button>
         <a-radio-button value="yd">年代 由晚到早</a-radio-button>
       </a-radio-group>
-      <span v-if="sortMode !== 'r' && total > 1000" class="sort-tip">年代排序只针对相关度最高的前 1000 条</span>
     </div>
     <a-divider style="margin: 10px 0"></a-divider>
     <div v-for="item in results" class="res">
@@ -3028,10 +3027,6 @@ const onAISearch = async () => {
 }
 .sort-label {
   color: #555;
-}
-.sort-tip {
-  color: #999;
-  font-size: 12px;
 }
 
 .search-result {
