@@ -1354,10 +1354,13 @@ async function handleLocalDictionaryMatch(userMessage) {
     console.log("🧪 简体转换后：", simplifiedInput);
     console.log("🎯 清洗后匹配关键词：", rawInput);
 
+    // 2026-11-30 新增 5 类问答（同名时 xiao_bai_ke 优先）
+    const QA_NEW_DICTS = ['ji_du_jiao_li_shi_ren_wu', 'ying_xiang_shi_jie_ren_wu', 'yu_biao_yu_tu_xiang', 'xi_la_wen_ci_hui', 'xi_bo_lai_wen_ci_hui'];
     function getQaDict() {
         return {
             ...(window.shu_ling_wen_da || {}),
             ...(window.shen_de_ming || {}),
+            ...QA_NEW_DICTS.reduce((acc, n) => Object.assign(acc, window[n] || {}), {}),
             ...(window.xiao_bai_ke || {}),
         };
     }
@@ -1365,6 +1368,9 @@ async function handleLocalDictionaryMatch(userMessage) {
     function getQaSource(key) {
         if (window.xiao_bai_ke && window.xiao_bai_ke[key] !== undefined) return 'xiao_bai_ke';
         if (window.shen_de_ming && window.shen_de_ming[key] !== undefined) return 'shen_de_ming';
+        for (const n of QA_NEW_DICTS) {
+            if (window[n] && window[n][key] !== undefined) return n;
+        }
         if (window.shu_ling_wen_da && window.shu_ling_wen_da[key] !== undefined) return 'shu_ling_wen_da';
         return 'xiao_bai_ke';
     }
@@ -2468,7 +2474,12 @@ document.addEventListener('click', function(event) {
         'bible_verse': window.bibleVerse,
         'xiao_bai_ke': window.xiao_bai_ke,
         'shu_ling_wen_da': window.shu_ling_wen_da,
-        'shen_de_ming': window.shen_de_ming
+        'shen_de_ming': window.shen_de_ming,
+        'ji_du_jiao_li_shi_ren_wu': window.ji_du_jiao_li_shi_ren_wu,
+        'ying_xiang_shi_jie_ren_wu': window.ying_xiang_shi_jie_ren_wu,
+        'yu_biao_yu_tu_xiang': window.yu_biao_yu_tu_xiang,
+        'xi_la_wen_ci_hui': window.xi_la_wen_ci_hui,
+        'xi_bo_lai_wen_ci_hui': window.xi_bo_lai_wen_ci_hui
     };
 
     const dict = dictMap[source];

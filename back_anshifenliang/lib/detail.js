@@ -103,6 +103,11 @@ function getDetailFromEnv(searchEnv, source, title, lang = 'zh-CN') {
     xiao_bai_ke: w.xiao_bai_ke,
     shu_ling_wen_da: w.shu_ling_wen_da,
     shen_de_ming: w.shen_de_ming,
+    ji_du_jiao_li_shi_ren_wu: w.ji_du_jiao_li_shi_ren_wu,
+    ying_xiang_shi_jie_ren_wu: w.ying_xiang_shi_jie_ren_wu,
+    yu_biao_yu_tu_xiang: w.yu_biao_yu_tu_xiang,
+    xi_la_wen_ci_hui: w.xi_la_wen_ci_hui,
+    xi_bo_lai_wen_ci_hui: w.xi_bo_lai_wen_ci_hui,
   };
 
   const dict = dictMap[source];

@@ -11,6 +11,7 @@ $files = @(
   "qu-bie-ci-exclusion-map.js", "hymns.js", "shi_ge.js", "shi_ge_fen_lei.js",
   "zhu_jie_wen_da.js", "cha_kan_zheng_pian.js", "jing_jie_wen_da.js",
   "xiao_bai_ke.js", "shu-ling-wen-da.js", "shen-de-ming.js", "bible_verse.js", "jing_jie_zhu_shi.js",
+  "ji-du-jiao-li-shi-ren-wu.js", "ying-xiang-shi-jie-ren-wu.js", "yu-biao-yu-tu-xiang.js", "xi-la-wen-ci-hui.js", "xi-bo-lai-wen-ci-hui.js",
   "styles.css", "content_view.html", "viewer_host.html", "favicon.ico"
 )
 

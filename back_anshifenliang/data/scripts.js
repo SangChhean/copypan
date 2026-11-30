@@ -1670,17 +1670,20 @@ async function handleLocalDictionaryMatch(userMessage) {
     console.log("🔍 原始输入：", originalInput);
     console.log("🎯 清洗后匹配关键词（简体）：", rawInput);
 
-    // 问答数据源：xiao_bai_ke + shen_de_ming（同名时 xiao_bai_ke 优先，旧资料结果不变）
+    // 问答数据源：xiao_bai_ke + shen_de_ming + 新增 5 类（2026-11-30，同名时 xiao_bai_ke 优先，旧资料结果不变）
+    const QA_EXTRA_DICTS = ['shen_de_ming', 'ji_du_jiao_li_shi_ren_wu', 'ying_xiang_shi_jie_ren_wu', 'yu_biao_yu_tu_xiang', 'xi_la_wen_ci_hui', 'xi_bo_lai_wen_ci_hui'];
     function getQaDict() {
         return {
-            ...(window.shen_de_ming || {}),
+            ...QA_EXTRA_DICTS.reduce((acc, n) => Object.assign(acc, window[n] || {}), {}),
             ...(window.xiao_bai_ke || {}),
         };
     }
 
     function getQaSource(key) {
         if (window.xiao_bai_ke && window.xiao_bai_ke[key] !== undefined) return 'xiao_bai_ke';
-        if (window.shen_de_ming && window.shen_de_ming[key] !== undefined) return 'shen_de_ming';
+        for (const n of QA_EXTRA_DICTS) {
+            if (window[n] && window[n][key] !== undefined) return n;
+        }
         return 'xiao_bai_ke';
     }
 
@@ -2834,7 +2837,12 @@ document.addEventListener('click', function(event) {
         'jing_jie_wen_da': window.jing_jie_wen_da,
         'bible_verse': window.bibleVerse,
         'xiao_bai_ke': window.xiao_bai_ke,
-        'shen_de_ming': window.shen_de_ming
+        'shen_de_ming': window.shen_de_ming,
+        'ji_du_jiao_li_shi_ren_wu': window.ji_du_jiao_li_shi_ren_wu,
+        'ying_xiang_shi_jie_ren_wu': window.ying_xiang_shi_jie_ren_wu,
+        'yu_biao_yu_tu_xiang': window.yu_biao_yu_tu_xiang,
+        'xi_la_wen_ci_hui': window.xi_la_wen_ci_hui,
+        'xi_bo_lai_wen_ci_hui': window.xi_bo_lai_wen_ci_hui
     };
 
     const dict = dictMap[source];
