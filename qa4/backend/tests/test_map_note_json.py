@@ -91,7 +91,7 @@ class TestMapNoteManifestVerify(unittest.TestCase):
         # 夹具 sha 现场算；verify 对小夹具用 expect_n=3
         import importlib.util
 
-        tools = _BACKEND.parent / "tools" / "verify_map_note_json.py"
+        tools = _BACKEND.parent / "scripts" / "verify_map_note_json.py"
         spec = importlib.util.spec_from_file_location("verify_map_note_json", tools)
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 HERE = Path(__file__).resolve().parent
-QUERIES_PATH = HERE.parent / "eval" / "es_verify_queries.json"
+QUERIES_PATH = HERE / "es_verify_queries.json"
 # 优先 QA4_LOG_DIR；未设置时 Windows 本机默认，Linux 回退 /opt/qa4_logs
 DEFAULT_LOG_DIR = Path(
     os.environ.get("QA4_LOG_DIR")

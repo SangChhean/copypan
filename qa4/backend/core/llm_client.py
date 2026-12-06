@@ -16,6 +16,8 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Optional, Union
 
 from core.ready import redact_secrets
 
+from prompts.prompts import JSON_RETRY
+
 logger = logging.getLogger("qa4.llm")
 
 OFFICIAL_BASE = "https://api.anthropic.com"
@@ -702,7 +704,7 @@ class LLMClient:
                     {"role": "assistant", "content": result.text},
                     {
                         "role": "user",
-                        "content": "上一次输出不是合法 JSON。请只输出一个 JSON 对象或数组，不要其它文字。",
+                        "content": JSON_RETRY,
                     },
                 ]
                 logger.warning("json parse failed; reask attempt=%s step=%s", attempt + 1, step)

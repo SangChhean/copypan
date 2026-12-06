@@ -31,9 +31,13 @@ def build_prefix(lookups: Any) -> list[dict[str, Any]]:
             groups[t] = []
             order.append(t)
         groups[t].append(n)
-    lines = ["内在素质候选：" + "、".join(zui), "其余候选（按主干分组，只列词名）："]
-    lines += [f"·{t}：" + "、".join(groups[t]) for t in order]
-    return [{"type": "text", "text": "\n".join(lines), "cacheable": True}]
+    from prompts.prompts import STEP5_SYSTEM_PREFIX
+
+    text = STEP5_SYSTEM_PREFIX.format(
+        zui_neizai="、".join(zui),
+        groups="\n".join(f"·{t}：" + "、".join(groups[t]) for t in order),
+    )
+    return [{"type": "text", "text": text, "cacheable": True}]
 
 
 def _resolve_object_of(raw_map: Any, words: list[str], objects: list[str]) -> dict[str, str]:

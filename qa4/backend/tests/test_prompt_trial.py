@@ -20,7 +20,7 @@ from pathlib import Path
 
 from tools import prompt_trial as pt
 
-_DEV = Path(__file__).resolve().parents[2] / "notes" / "dev_questions_draft.csv"
+_DEV = Path(__file__).resolve().parents[1] / "tools" / "inputs" / "dev_questions_draft.csv"
 _OUT = Path(r"G:\PanAI4.0专用\logs\prompt_trial")
 _REAL_PRICES = Path(__file__).resolve().parents[1] / "config" / "prices.json"
 

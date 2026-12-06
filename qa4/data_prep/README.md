@@ -60,16 +60,7 @@ cd qa4\data_prep
 python es_verify.py --self-test
 ```
 
-报告写到 `G:\PanAI4.0专用\logs\qa4_verify_<时间戳>.md` 与 `.json`。固定 BM25 查询见 `qa4/eval/es_verify_queries.json`（校验用，非评测集）。
-
-若 content/knn/bm25 出现 FAIL，只读深挖：
-
-```powershell
-.\es_verify_diag_run.ps1 -OldUser elastic
-python es_verify_diag.py --self-test
-```
-
-诊断报告：`G:\PanAI4.0专用\logs\qa4_verify_diag_<时间戳>.md` / `.json`。
+报告写到 `G:\PanAI4.0专用\logs\qa4_verify_<时间戳>.md` 与 `.json`。固定 BM25 查询见同目录 `es_verify_queries.json`（校验用，非评测集）。
 
 正式容器定义：
 

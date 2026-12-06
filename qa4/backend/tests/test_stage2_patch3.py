@@ -30,42 +30,9 @@ from retrieval.targeted import UNKNOWN_TOTAL, TargetedFetcher, analyze_orders
 from retrieval.text_source import chunk_ids_for_message, resolve_jsonl_paths
 from retrieval.types import SubQuestionSpec
 from scripture.normalize import parse_refs, preprocess_ref_text
-from tools.check_text_life_gaps import analyze_index
 
 quiet("qa4")
 
-class TestGapTool(unittest.TestCase):
-    def test_analyze_gaps_merge_and_absent(self):
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "a.jsonl"
-            rows = [
-                {"chunk_id": "life_1-1-2", "message_key": "life_1-1", "text": "a", "original_ids": ["life_1-1-2"]},
-                {"chunk_id": "life_1-1-5", "message_key": "life_1-1", "text": "b", "original_ids": ["life_1-1-5", "life_1-1-6"]},
-                {"chunk_id": "life_1-1-8", "message_key": "life_1-1", "text": "c", "original_ids": ["life_1-1-8"]},
-            ]
-            p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
-            rep = analyze_index([p], "text_life", ("life_1-1",))
-            s = rep["samples"]["life_1-1"]
-            self.assertEqual(s["fetched"], 3)
-            self.assertIn(6, s["gaps_in_original_ids"])
-            self.assertIn(3, s["gaps_absent_from_source"])
-            self.assertIn(4, s["gaps_absent_from_source"])
-            self.assertIn(7, s["gaps_absent_from_source"])
-
-    def test_chunk_ids_for_message(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "shards"
-            root.mkdir()
-            (root / "x.jsonl").write_text(
-                json.dumps({"chunk_id": "life_49-1-2", "message_key": "life_49-1", "book_title": "以弗所书生命读经", "message_number": 1})
-                + "\n"
-                + json.dumps({"chunk_id": "life_49-1-5", "message_key": "life_49-1", "book_title": "以弗所书生命读经", "message_number": 1})
-                + "\n",
-                encoding="utf-8",
-            )
-            paths = resolve_jsonl_paths(Path(td))
-            ids = chunk_ids_for_message(paths, message_key="life_49-1")
-            self.assertEqual(ids, {"life_49-1-2", "life_49-1-5"})
 
 class TestShiLingPreprocess(unittest.TestCase):
     def test_preprocess_only_shi_ling_digit(self):

@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[3]
-_TOOL = _REPO / "qa4" / "tools" / "export_reading_json.py"
+_TOOL = _REPO / "qa4" / "scripts" / "export_reading_json.py"
 
 def _load_export_mod():
     spec = importlib.util.spec_from_file_location("export_reading_json", _TOOL)

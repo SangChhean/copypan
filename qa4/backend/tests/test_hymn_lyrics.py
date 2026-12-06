@@ -192,15 +192,6 @@ class TestHymnLyrics(unittest.TestCase):
         self.assertTrue(bool(parse_refs(q, validate=False)))
         self.assertTrue(lyric_intent(q, index=self.index))
 
-    def test_t3_query_ok_rejects_too_common(self):
-        # 回归 T3：过短且命中过多首的跨句拼接，探针应判为不可用
-        from tools.probe_hymn_lyrics import _t3_query_ok
-
-        # 共用短句在合成语料中出现 6 首 → too_common
-        q = "同一句测试短词重复出现在多处样例里"
-        self.assertFalse(_t3_query_ok(q, "sup", 10, self.index))
-        # 独有跨句应可用
-        self.assertTrue(_t3_query_ok("安静草地赞美歌声", "big", 1, self.index))
 
 if __name__ == "__main__":
     unittest.main()

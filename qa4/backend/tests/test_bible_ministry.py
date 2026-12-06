@@ -38,7 +38,6 @@ class TestBibleMinistrySkipped(unittest.IsolatedAsyncioTestCase):
         """编排：经文只推 verse_data；不调 step8_bible_ministry；无 token。"""
         os.environ.setdefault("QA4_LLM_MODE", "fake")
         os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-        os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
         os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
 
         class _FailMinistryLLM(PipelineFakeLLM):

@@ -22,12 +22,7 @@ _TERMS_PATH = _REPO_ROOT / "shared" / "zh_tw_terms.json"
 # 只读模型名环境变量，不读/不打印 API key
 _GEMINI_MODEL = (os.environ.get("QA4_GEMINI_MODEL") or "gemini-3.8-flash").strip()
 
-_GEMINI_SYSTEM = (
-    "你是专业的职事信息中翻英助手。请将用户给出的中文准确翻译为英文。\n"
-    "要求：直接输出译文，不加任何前缀或解释；保留原文语气和神学术语；\n"
-    "专有词参考：召会=church, 那灵=the Spirit, 职事=ministry, 三一神=the Triune God 等\n"
-    "- 文中形如 [REF:0]、[REF:1] 等标记是引用编号占位符，必须原样保留在对应位置，不得删除、移动或翻译"
-)
+from prompts.prompts import TRANSLATE_ZH_EN_SYSTEM as _GEMINI_SYSTEM  # noqa: E402
 
 # 3.0：右引号后的 1～2 位编号；qa4：正文 [n]
 _citation_quote_re = re.compile(

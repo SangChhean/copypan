@@ -33,8 +33,6 @@ def _settings(tmp: Path, **over) -> Settings:
     reset_settings_cache()
     os.environ["QA4_LLM_MODE"] = "fake"
     os.environ["QA4_RETRIEVAL_MODE"] = "fake"
-    # 本文件断言 stable 占位提示词（live→503）；勿被进程内 draft 残留污染
-    os.environ["QA4_PROMPT_CHANNEL"] = "stable"
     os.environ["QA4_JWT_SECRET"] = "test-jwt"
     os.environ["QA4_ADMIN_TOKEN"] = "adm"
     os.environ["QA4_DATA_DIR"] = str(tmp)
@@ -109,20 +107,12 @@ class Stage3Base(unittest.IsolatedAsyncioTestCase):
 
 
 class TestPrompts(unittest.TestCase):
-    def setUp(self):
-        os.environ["QA4_PROMPT_CHANNEL"] = "stable"
-
-    def tearDown(self):
-        os.environ.pop("QA4_PROMPT_CHANNEL", None)
-
-    def test_placeholder_and_current(self):
-        reg = PromptRegistry(channel="stable")
-        self.assertTrue(reg.placeholder_steps())
+    def test_versions_and_missing_vars(self):
+        reg = PromptRegistry()
+        self.assertEqual(reg.placeholder_steps(), [])
         self.assertIn("step2", reg.versions())
-        tpl = reg.get("step3")
-        self.assertTrue(tpl.placeholder)
         with self.assertRaises(PromptVariableError):
-            tpl.render()
+            reg.get("step3").render()
 
 
 class TestCaps(unittest.TestCase):
@@ -331,17 +321,6 @@ class TestApi(Stage3Base):
         r = c.post("/api/qa/ask", headers=h, json={"question": "第31次"})
         self.assertEqual(r.status_code, 429)
 
-    def test_live_placeholder_503(self):
-        self.deps.llm_mode = "live"
-        c = self._client(llm_mode="live")
-        tok = c.post("/api/auth/login", json={"username": "u1", "password": "pass1234"}).json()["token"]
-        r = c.post(
-            "/api/qa/ask",
-            headers={"Authorization": f"Bearer {tok}"},
-            json={"question": "什么是神的爱"},
-        )
-        self.assertEqual(r.status_code, 503)
-        self.assertIn("提示词", r.json().get("message", ""))
 
     def test_cache_clear_new_keys(self):
         c = self._client()

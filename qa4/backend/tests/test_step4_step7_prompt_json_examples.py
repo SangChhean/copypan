@@ -49,7 +49,7 @@ class TestStep4PromptJsonExamples(unittest.TestCase):
     def setUpClass(cls):
         cls.objs = [
             o
-            for o in _extract_objs(PromptRegistry(channel="draft").get("step4").text)
+            for o in _extract_objs(PromptRegistry().get("step4").text)
             if "words" in o or "subquestions" in o
         ]
 
@@ -83,7 +83,7 @@ class TestStep7PromptJsonExamples(unittest.TestCase):
     def setUpClass(cls):
         cls.objs = [
             o
-            for o in _extract_objs(PromptRegistry(channel="draft").get("step7").text)
+            for o in _extract_objs(PromptRegistry().get("step7").text)
             if "overall" in o and ("keep" in o or "drop" in o)
         ]
 

@@ -191,8 +191,10 @@ def _client(policy=None, **kw) -> LLMClient:
 class TestPolicy(unittest.TestCase):
     def test_default_thinking_params(self):
         p = load_llm_policy()
-        self.assertEqual(build_thinking_params("haiku", p), {"thinking": {"type": "disabled"}})
-        self.assertEqual(build_thinking_params("sonnet", p), {})
+        # 2026-12-04 起两个角色都用 claude-opus-5-5，adaptive thinking，effort=medium
+        want = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}}
+        self.assertEqual(build_thinking_params("haiku", p), want)
+        self.assertEqual(build_thinking_params("sonnet", p), want)
 
     def test_between_tools_and_adaptive(self):
         p = _policy(sonnet={"mode": "between_tools"})
@@ -226,7 +228,7 @@ class TestPolicy(unittest.TestCase):
 
 
 class TestComplete(unittest.IsolatedAsyncioTestCase):
-    async def test_no_temperature_no_prefill_haiku_disabled(self):
+    async def test_no_temperature_no_prefill_haiku_adaptive(self):
         c = _client()
         await c.complete(
             "haiku",
@@ -236,16 +238,18 @@ class TestComplete(unittest.IsolatedAsyncioTestCase):
         )
         kw = c._fake_api.calls[0]
         self.assertNotIn("temperature", kw)
-        self.assertEqual(kw["thinking"], {"type": "disabled"})
+        self.assertEqual(kw["thinking"], {"type": "adaptive"})
+        self.assertEqual(kw["output_config"], {"effort": "medium"})
         self.assertTrue(all(m.get("role") != "assistant" for m in kw["messages"]))
 
-    async def test_sonnet_omits_thinking(self):
+    async def test_sonnet_adaptive_medium(self):
         c = _client()
         await c.complete(
             "sonnet", "s", [{"role": "user", "content": "x"}], step="default"
         )
         kw = c._fake_api.calls[0]
-        self.assertNotIn("thinking", kw)
+        self.assertEqual(kw["thinking"], {"type": "adaptive"})
+        self.assertEqual(kw["output_config"], {"effort": "medium"})
 
     async def test_ignore_empty_thinking_take_text(self):
         c = _client()

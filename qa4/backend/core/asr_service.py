@@ -51,13 +51,9 @@ def _build_prompt() -> str:
 async def correct_transcript(text: str) -> str:
     if not text.strip():
         return text
-    prompt = f"""你是语音转写文本的保守校对助手。你的核心原则是：**不确定就不改**。
+    from prompts.prompts import ASR_CORRECTION
 
-请对以下语音转写文本进行校对，只允许：繁体改简体；有把握的同音字/专有词修正。
-严格禁止猜测改写、扩写、润色。不确定则原样保留。
-只返回校对后的文本，不要解释。
-
-待校对文本：{text}"""
+    prompt = ASR_CORRECTION.format(text=text)
     try:
         from anthropic import AsyncAnthropic
 

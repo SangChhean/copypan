@@ -44,7 +44,7 @@ def _example6_obj(text: str) -> dict:
 
 class TestStep4Example6Assign(unittest.TestCase):
     def test_example6_assign_matches_program(self):
-        tpl = PromptRegistry(channel="draft").get("step4")
+        tpl = PromptRegistry().get("step4")
         obj = _example6_obj(tpl.text)
         flat: list[str] = []
         for s in obj["subquestions"]:

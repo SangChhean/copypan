@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _QA4 = _BACKEND.parent
-_TOOLS = _QA4 / "tools"
+_TOOLS = _QA4 / "scripts"
 for p in (_BACKEND, str(_TOOLS)):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))

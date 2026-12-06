@@ -260,8 +260,8 @@ def _step3_render_vars(ctx: RequestContext, deps: Any) -> dict[str, Any]:
 _STEP3_CACHE_MARKER = "# 本问线索"
 
 
-def split_step3_system_user(rendered: str, *, draft: bool) -> tuple[Any, str]:
-    """草稿通道：固定段→system cacheable；可变段→user。stable 整段放 user。"""
+def split_step3_system_user(rendered: str, *, draft: bool = True) -> tuple[Any, str]:
+    """固定段（「# 本问线索」之前）→ system 可缓存；可变段 → user。draft=False 时整段放 user（仅测试用）。"""
     if draft and _STEP3_CACHE_MARKER in rendered:
         i = rendered.index(_STEP3_CACHE_MARKER)
         system = [{"type": "text", "text": rendered[:i].rstrip(), "cacheable": True}]
@@ -275,7 +275,7 @@ async def _run_llm(ctx: RequestContext, deps: Any) -> Plan:
     vals = _step3_render_vars(ctx, deps)
     # 兼容旧变量集：未声明的键忽略
     rendered = tpl.render(**{k: vals.get(k, "") for k in tpl.variables})
-    system, user = split_step3_system_user(rendered, draft=bool(getattr(tpl, "draft", False)))
+    system, user = split_step3_system_user(rendered)
     try:
         data, res = await deps.llm.complete_json(
             "haiku",

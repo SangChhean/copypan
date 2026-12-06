@@ -109,7 +109,6 @@ class TestFeastSkipLlm(unittest.IsolatedAsyncioTestCase):
 
         os.environ.setdefault("QA4_LLM_MODE", "fake")
         os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-        os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
         os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
 
         from config import get_settings, reset_settings_cache
@@ -161,7 +160,6 @@ class TestFeastSkipLlm(unittest.IsolatedAsyncioTestCase):
 
         os.environ.setdefault("QA4_LLM_MODE", "fake")
         os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-        os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
         os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
 
         from config import get_settings, reset_settings_cache

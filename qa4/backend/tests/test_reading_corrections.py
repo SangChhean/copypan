@@ -240,7 +240,7 @@ class TestIs2018Replace(unittest.TestCase):
 
 class TestOverlaySelect(unittest.TestCase):
     def test_overlay_keeps_all_folders_despite_main(self):
-        tools = Path(__file__).resolve().parents[2] / "tools"
+        tools = Path(__file__).resolve().parents[2] / "scripts"
         if str(tools) not in sys.path:
             sys.path.insert(0, str(tools))
         from build_reading_supplement import group_docs_by_folder, select_folders_for_target

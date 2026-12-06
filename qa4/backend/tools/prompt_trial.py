@@ -26,7 +26,7 @@ _QA4 = _BACKEND.parent
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-DEFAULT_CSV = _QA4 / "notes" / "dev_questions_draft.csv"
+DEFAULT_CSV = _QA4 / "backend" / "tools" / "inputs" / "dev_questions_draft.csv"
 DEFAULT_OUT = Path(r"G:\PanAI4.0专用\logs\prompt_trial")
 
 # 可选列：缺列不报错
@@ -704,7 +704,6 @@ def _build_deps(*, live: bool, retrieval: str, work: Path) -> Any:
     from core.redis_store import MemoryStore
     from pipeline.deps import build_deps
 
-    os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
     if live:
         os.environ.pop("QA4_LLM_MODE", None)
     else:
@@ -1103,8 +1102,7 @@ def _main_render_only(args: Any, rows: list[dict[str, str]], stamp: int) -> int:
     """旧行为：只渲染提示词，检查 leftover 占位。"""
     from prompts.loader import PromptRegistry
 
-    os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
-    reg = PromptRegistry(channel="draft")
+    reg = PromptRegistry()
     summary = {"n": len(rows), "ok": 0, "fail": 0, "items": []}
     for row in rows:
         q = (row.get("问题") or "").strip()

@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""检查提示词：大小、变量一致性、残留占位、禁止写法、固定段提示。"""
+"""检查 prompts/prompts.py：大小、变量一致性、残留占位、禁止写法、固定段位置。
+
+用法：python tools/check_prompts.py [--out 结果.json]
+"""
 
 from __future__ import annotations
 
@@ -26,10 +29,10 @@ def estimate_tokens(text: str) -> float:
     return round(len(text) * 1.2, 1)
 
 
-def analyze_one(step: str, channel: str) -> dict[str, Any]:
+def analyze_one(step: str) -> dict[str, Any]:
     from prompts.loader import PromptRegistry
 
-    reg = PromptRegistry(channel=channel)
+    reg = PromptRegistry()
     tpl = reg.get(step)
     fields = sorted({f for _, f, _, _ in string.Formatter().parse(tpl.text) if f})
     declared = list(tpl.variables)
@@ -48,10 +51,7 @@ def analyze_one(step: str, channel: str) -> dict[str, Any]:
     fixed_front = first_var > 200 or step == "step5"  # step5 词表在 system，正文规则在前亦可
     return {
         "step": step,
-        "channel": channel,
         "version": tpl.version,
-        "draft": tpl.draft,
-        "placeholder": tpl.placeholder,
         "chars": len(tpl.text),
         "est_tokens": estimate_tokens(tpl.text),
         "variables_declared": declared,
@@ -68,22 +68,11 @@ def analyze_one(step: str, channel: str) -> dict[str, Any]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--channel", choices=["stable", "draft", "both"], default="both")
-    ap.add_argument(
-        "--out",
-        type=Path,
-        default=Path(r"G:\PanAI4.0专用\logs\stage45\check_prompts_draft.json"),
-        help="结果 JSON（默认仓库外 logs/stage45）",
-    )
+    ap.add_argument("--out", type=Path, default=None, help="可选：把结果 JSON 写到这个文件")
     args = ap.parse_args(argv)
-    channels = ["stable", "draft"] if args.channel == "both" else [args.channel]
     from prompts.loader import PromptRegistry
 
-    rows = []
-    for ch in channels:
-        reg = PromptRegistry(channel=ch)
-        for step in reg.steps():
-            rows.append(analyze_one(step, ch))
+    rows = [analyze_one(step) for step in PromptRegistry().steps()]
     text = json.dumps(rows, ensure_ascii=False, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

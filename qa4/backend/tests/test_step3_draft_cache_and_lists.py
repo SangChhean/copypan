@@ -58,7 +58,7 @@ class TestFeastListCompact(unittest.TestCase):
         feast_tokens = len(text) * 1.2
         self.assertLessEqual(feast_tokens, 1500, msg=f"feast_list tokens={feast_tokens}")
         # 整段渲染（含生命读经假清单）也控制节期部分
-        reg = PromptRegistry(channel="draft")
+        reg = PromptRegistry()
         tpl = reg.get("step3")
         life = "、".join(f"假书{i}生命读经" for i in range(80))
         rendered = tpl.render(
@@ -76,9 +76,6 @@ class TestFeastListCompact(unittest.TestCase):
         self.assertLessEqual(len(block) * 1.2, 1500)
 
 class TestStep3SystemCacheSplit(unittest.IsolatedAsyncioTestCase):
-    def tearDown(self):
-        os.environ.pop("QA4_PROMPT_CHANNEL", None)
-
     def test_split_helper_draft_vs_stable(self):
         raw = "固定规则\n清单\n\n# 本问线索\nrule\n\n# 用户问题\nq"
         sys_d, user_d = split_step3_system_user(raw, draft=True)
@@ -92,10 +89,8 @@ class TestStep3SystemCacheSplit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user_s, raw)
 
     async def test_run_llm_draft_puts_fixed_in_system_cacheable(self):
-        os.environ["QA4_PROMPT_CHANNEL"] = "draft"
-        reg = PromptRegistry(channel="draft")
+        reg = PromptRegistry()
         tpl = reg.get("step3")
-        self.assertTrue(tpl.draft)
 
         captured: dict = {}
 

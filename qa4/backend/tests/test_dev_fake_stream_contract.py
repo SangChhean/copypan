@@ -15,7 +15,6 @@ if str(_BACKEND) not in sys.path:
 
 os.environ.setdefault("QA4_LLM_MODE", "fake")
 os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
 os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
 os.environ.pop("QA4_ANTHROPIC_API_KEY", None)
 

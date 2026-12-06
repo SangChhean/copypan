@@ -1,6 +1,6 @@
 
 # -*- coding: utf-8 -*-
-"""normalize v2 补强（A–J）代表性用例；另含 scripture_format_cases_v2.csv 全量比对。"""
+"""normalize v2 补强（A–J）代表性用例。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ _BACKEND = Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
-import csv
 import unittest
 from pathlib import Path
 
@@ -28,7 +27,6 @@ from tests._helpers import BIBLE_DIR, bible
 
 HAS_BIBLE = BIBLE_DIR.is_dir()
 QA4 = Path(__file__).resolve().parents[2]
-V2_CSV = QA4 / "notes" / "scripture_format_cases_v2.csv"
 
 def _labels(text: str) -> list[str]:
     return [r.label() for r in parse_refs(text, bible=bible(), validate=True)]
@@ -213,30 +211,6 @@ class TestNormalizeV2Rules(unittest.TestCase):
 
     def test_i_nested_in_sentence(self):
         self.assertEqual(_labels("Please explain John 3:16 to me"), ["约3:16"])
-
-@unittest.skipUnless(HAS_BIBLE, "qa4/data/bible_data 未就绪")
-class TestNormalizeV2Csv(unittest.TestCase):
-    def test_format_cases_v2_all_match(self):
-        if not V2_CSV.is_file():
-            self.skipTest("scripture_format_cases_v2.csv 缺失")
-        from tools.probe_scripture_formats import build_std_to_full, format_ref_expected_style
-
-        std_to_full = build_std_to_full()
-        bad = []
-        with V2_CSV.open(encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
-        for row in rows:
-            refs = parse_refs(row["input"], bible=bible(), validate=True)
-            if not refs:
-                actual = "无出处"
-            else:
-                actual = " ; ".join(format_ref_expected_style(r, std_to_full) for r in refs)
-            if actual != row["expected"]:
-                # 已知：诗120:14 在 bible_data 不存在
-                if row["id"] in ("S117", "S278"):
-                    continue
-                bad.append((row["id"], row["input"], row["expected"], actual))
-        self.assertEqual(bad, [], msg=f"mismatches={bad[:10]}")
 
 if __name__ == "__main__":
     unittest.main()

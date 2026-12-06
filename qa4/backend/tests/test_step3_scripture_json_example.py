@@ -36,7 +36,7 @@ class TestStep3ScriptureJsonExample(unittest.TestCase):
     def setUpClass(cls):
         cls.bible = BibleText(_BIBLE) if _BIBLE.is_dir() else None
         cls.deps = _Deps(cls.bible)
-        text = PromptRegistry(channel="draft").get("step3").text
+        text = PromptRegistry().get("step3").text
         cls.examples = []
         for m in _JSON_OBJ_RE.finditer(text):
             raw = m.group(0)

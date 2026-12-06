@@ -153,7 +153,6 @@ class TestRuleHitSkipsAllLlm(unittest.IsolatedAsyncioTestCase):
         """有历史时规则越界提示也不再白调 step2/step3。"""
         os.environ.setdefault("QA4_LLM_MODE", "fake")
         os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-        os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
         os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
 
         from config import get_settings, reset_settings_cache
@@ -211,7 +210,6 @@ class TestRuleHitSkipsAllLlm(unittest.IsolatedAsyncioTestCase):
         """规则未命中时，假模型返回话题注解 → 收成 note_topic。"""
         os.environ.setdefault("QA4_LLM_MODE", "fake")
         os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-        os.environ.setdefault("QA4_PROMPT_CHANNEL", "draft")
         os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
 
         from config import get_settings, reset_settings_cache
@@ -269,17 +267,6 @@ class TestRuleHitSkipsAllLlm(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loc.get("note_topic"), "生命")
         self.assertEqual(plan_ev.get("source"), "topic_notes_model")
         reset_catalog_for_tests()
-
-
-class TestStableVersionKeyStillV1(unittest.TestCase):
-    def test_stable_step3_still_v1(self):
-        os.environ.pop("QA4_PROMPT_CHANNEL", None)
-        from prompts.loader import PromptRegistry
-
-        reg = PromptRegistry(channel="stable")
-        self.assertEqual(reg.versions()["step3"], "v1.0")
-        draft = PromptRegistry(channel="draft")
-        self.assertEqual(draft.get("step3").version, "v0.3")
 
 
 if __name__ == "__main__":

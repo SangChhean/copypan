@@ -124,7 +124,6 @@ class SeededFakeEs:
 def main() -> int:
     os.environ.setdefault("QA4_LLM_MODE", "fake")
     os.environ.setdefault("QA4_RETRIEVAL_MODE", "fake")
-    os.environ.setdefault("QA4_PROMPT_CHANNEL", os.environ.get("QA4_PROMPT_CHANNEL") or "draft")
     os.environ.setdefault("QA4_JWT_SECRET", "dev-fake-jwt-not-a-real-secret")
     os.environ.setdefault("QA4_ADMIN_TOKEN", ADMIN)
     os.environ.setdefault("QA4_DAILY_LIMIT_DEFAULT", "100")
@@ -190,7 +189,6 @@ def main() -> int:
     print(f"邀请码: {INVITE}")
     print(f"演示账号: {USER} / {PASS}")
     print(f"管理令牌: {ADMIN}")
-    print(f"提示词通道: {os.environ.get('QA4_PROMPT_CHANNEL')}")
     print("事件覆盖: step/plan/token/direct/choose/done/error（及 heartbeat）")
     print("done.answer 含引文核对后正文；quote_checks 含核对结果。")
     print("不连真实 ES/Neo4j/Redis；无 Anthropic 密钥。")

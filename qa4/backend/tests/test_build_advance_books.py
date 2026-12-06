@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parents[1]
-_TOOLS = _BACKEND.parent / "tools"
+_TOOLS = _BACKEND.parent / "scripts"
 for p in (_BACKEND, _TOOLS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))

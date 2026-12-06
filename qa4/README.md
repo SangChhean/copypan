@@ -1,46 +1,48 @@
-# qa4 — PanAI 4.0 问答独立目录
+# qa4 — PanAI 4.0 问答
 
-本目录是 **4.0 问答** 的独立工作区，把后端、前端、装库脚本、评估与文档收拢在一处，便于整体交接。
+4.0 问答的独立工作区：后端、前端、装库脚本、数据构建脚本与文档都在这里。与 3.0 问答（`back_qa/`、`front_qa/`）和主站（`back_mic/` 等）并存、互不影响；共用逻辑复制进 qa4，不直接 import 业务仓代码。
 
-## 与现有系统的关系
+## 目录
 
-| 系统 | 位置（参考） | 关系 |
-|------|--------------|------|
-| 3.0 问答（现有 QA 站） | `back_qa/`、`front_qa/` | **并存、互不影响**；本目录不改其代码与运行环境 |
-| 纲目 / PanAI 主站等 | `back_mic/` 等 | **并存、互不影响**；qa4 不依赖其进程或索引前缀 |
+| 目录 | 内容 |
+|---|---|
+| `backend/` | 后端（FastAPI）。问答流程在 `pipeline/`，**全部提示词在 `prompts/prompts.py`**，配置在 `config/` |
+| `frontend/` | 前端（Vue 3 + Vite） |
+| `scripts/` | 数据构建与运维脚本：生成进展/汇集/注解/读经 JSON，本机启停（`restart_qa4.bat`、`stop_qa4.bat`），生成服务器 env |
+| `data_prep/` | ES / Neo4j 装库与核对脚本（含 `linux/` 服务器版） |
+| `infra/` | ES、Neo4j 的 docker-compose 与 IK 分词词典 |
+| `deploy/` | Redis 容器配置 |
+| `docs/` | 功能设计、流程设计、部署文档、数据清单 |
+| `data/` | 运行数据（不进 git，见下） |
 
-建设过程中可只读参考现有实现；落地代码按下方原则**复制进 qa4**，而不是从业务仓直接 `import`。
+## data/（不进 git）
 
-## 目录说明
+| 子目录 | 用途 | 来源 |
+|---|---|---|
+| `bible_data/` | 恢复本经文、注解、串珠 | 外部数据包（`docs/DATA_MANIFEST.md`） |
+| `lookups/` | 词条、书名、节期等查表 | `backend/tools/gen_lookups.py` |
+| `graph_annotations/` | 3a/3b 词典、有机发展 | 外部数据包 |
+| `reading_json/` → `reading_json_server/` | 生命读经、节期纲目原文直出 | `scripts/export_reading_json.py` |
+| `reading_json_supplement/` | 读经 JSON 补充 | `scripts/build_reading_supplement.py` |
+| `map_note_json/` | 话题注解 | `scripts/build_map_note_json.py` |
+| `zhi_shi_html/read_life_v2/` | 生命读经 HTML | 外部数据 |
+| `collection/` | 汇集篇目表 | `scripts/build_collection_data.py` |
+| `advance/` | 进展篇目 | `scripts/build_advance_data.py` |
+| `advance_books/` | 进展的书目候选与关键词（构建进展数据的原始材料） | `scripts/build_advance_books.py` |
+| `qa4_traces.db` / `qa4_users.db` | 问答记录 / 用户库 | 运行时生成 |
 
-| 子目录 | 用途 |
-|--------|------|
-| `docs/` | 设计说明、摸底与骨架报告等 |
-| `infra/` | 容器与部署配置（`docker-compose.neo4j.yml` / `docker-compose.es.yml` 拆分，挂载约定等） |
-| `data_prep/` | 装库、核对、同步脚本（只服务 qa4 这一侧） |
-| `backend/` | 4.0 问答后端 |
-| `frontend/` | 4.0 问答前端（将重新设计，与主站及现有 QA 站分开） |
-| `eval/` | 评估题集与评估脚本 |
-| `tests/` | 测试 |
+## 本机运行
+
+```bat
+:: 真实模型（花钱）；加 log8 会打印第 8 步逐 token 计时
+qa4\scripts\restart_qa4.bat real
+:: 假模型
+qa4\scripts\restart_qa4.bat fake
+qa4\scripts\stop_qa4.bat
+```
+
+后端单独启动、环境变量与测试见 `backend/README.md`；服务器部署见 `docs/deploy/后端部署步骤.md`。
 
 ## 命名约定
 
-| 类别 | 约定 |
-|------|------|
-| 容器 | `qa4-neo4j`、`qa4-es` |
-| 数据卷 | `qa4_*` |
-| ES 索引 | `qa4_*` |
-| 环境变量 | `QA4_*`（见 `.env.example`） |
-
-## 原则
-
-1. **共用逻辑复制进 qa4**，不直接 `import` 现有 `back_qa` / `back_shared` / `kg_rag` 业务路径（避免交接时扯不断依赖）。
-2. **大数据与密钥不进 git**：`.env`、dump、jsonl、数据目录、图谱大 JSON 等由 `.gitignore` 忽略；外部数据路径记在 `docs/DATA_MANIFEST.md`。
-3. **当前状态：建设中**（仅骨架与说明，尚未建容器、未导入数据）。
-
-## 相关文档
-
-- `docs/DATA_MANIFEST.md` — 外部大数据清单  
-- `docs/qa_site_flow.md` — 现有 3.0 QA 站全链路摸底（参考）  
-- `docs/probe_local.md` — 本机 Docker / ES / Neo4j / 数据包摸底（参考）  
-- `docs/skeleton_report.md` — 本骨架任务验证记录  
+容器 `qa4-neo4j`、`qa4-es`；数据卷与 ES 索引前缀 `qa4_`；环境变量 `QA4_*`（模板 `backend/.env.example`）。大数据与密钥不进 git。

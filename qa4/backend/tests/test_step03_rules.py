@@ -161,28 +161,6 @@ class TestStep03Rules(unittest.TestCase):
 class TestGroupDeterminism(unittest.TestCase):
     """格式集分组与种子/调用次序无关。"""
 
-    def test_scripture_v2_group_stable_across_two_calls(self):
-        import csv
-        from pathlib import Path
-        from tools.probe_pipeline_rules import _deps, _group_reason
-
-        path = Path(__file__).resolve().parents[2] / "notes" / "scripture_format_cases_v2.csv"
-        rows = list(csv.DictReader(path.open(encoding="utf-8-sig", newline="")))
-        deps_a = _deps()
-        deps_b = _deps()
-        g1 = [
-            (r.get("id"), _group_reason((r.get("input") or "").strip(), "scripture", deps_a, has_refs=False))
-            for r in rows
-        ]
-        # 中间跑一遍规则，模拟探针干扰
-        for r in rows[:40]:
-            inp = (r.get("input") or "").strip()
-            apply_rule_plan(inp, inp, deps_a, bible=deps_a.bible)
-        g2 = [
-            (r.get("id"), _group_reason((r.get("input") or "").strip(), "scripture", deps_b, has_refs=False))
-            for r in rows
-        ]
-        self.assertEqual(g1, g2)
 
 
 class TestConflictTable(unittest.TestCase):

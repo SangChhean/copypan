@@ -39,9 +39,9 @@ def _extract_plans(text: str) -> list[dict]:
 
 class TestStep3CompareJsonExample(unittest.TestCase):
     def test_draft_prompt_has_no_compare_example(self):
-        """v0.3 一般类已关掉比较：draft 提示词 JSON 示例不应再出现 main_type=比较。"""
-        tpl = PromptRegistry(channel="draft").get("step3")
-        self.assertEqual(tpl.version, "v0.3")
+        """一般类已关掉比较：step3 提示词 JSON 示例不应再出现 main_type=比较。"""
+        tpl = PromptRegistry().get("step3")
+        self.assertEqual(tpl.version, "v1.0")
         plans = _extract_plans(tpl.text)
         compares = [p for p in plans if p.get("main_type") == "比较"]
         self.assertEqual(len(compares), 0, msg=f"draft 不应再含比较示例：{compares}")

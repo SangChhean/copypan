@@ -23,7 +23,7 @@ from pipeline.step03_rules import (
 from tests._fast_hymn_env import attach_synth_to_deps, ensure_synth_lyrics_index
 
 _ALIASES = _BACKEND / "config" / "life_book_aliases.json"
-_DRAFT = _BACKEND.parent / "notes" / "dev_questions_draft.csv"
+_DRAFT = _BACKEND / "tools" / "inputs" / "dev_questions_draft.csv"
 
 
 def _deps():
@@ -236,7 +236,7 @@ class TestLifeRule(unittest.TestCase):
     def test_draft_questions_no_false_life_rule(self):
         """从 draft 抽 20 条一般问句：match_life_locator 命中数应为 0。"""
         if not _DRAFT.is_file():
-            self.skipTest("缺 notes/dev_questions_draft.csv")
+            self.skipTest("缺 tools/inputs/dev_questions_draft.csv")
         rows: list[str] = []
         with _DRAFT.open(encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):

@@ -57,7 +57,7 @@ class _Deps:
 class TestStep3PromptJsonExamples(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        tpl = PromptRegistry(channel="draft").get("step3")
+        tpl = PromptRegistry().get("step3")
         cls.examples = _extract_json_examples(tpl.text)
         cls.deps = _Deps()
 

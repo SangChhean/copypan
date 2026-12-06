@@ -8,7 +8,7 @@
   "organic_advance": "填写：新版 organic_advance.json（qa4\\data\\graph_annotations\\organic_advance.json）",
   "text_cwwl_shards": "填写：panai4_text_cwwl\\shards 目录（*.jsonl）",
   "outline_12490": "填写：panai4_outline_12490 目录或 chunks json/jsonl",
-  "wenji_volume_draft_csv": "填写：qa4\\notes\\wenji_volume_table_draft.csv（册表列模板与期望 1293 行）",
+  "wenji_volume_draft_csv": "填写：qa4\\backend\\tools\\inputs\\wenji_volume_table_draft.csv（册表列模板与期望 1293 行）",
   "text_life_shards": "填写：panai4_text_life\\shards 目录",
   "text_cwwn_shards": "填写：panai4_text_cwwn\\shards 目录",
   "text_others_shards": "填写：panai4_text_others\\shards 目录",
