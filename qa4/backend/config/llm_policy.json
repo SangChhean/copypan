@@ -1,25 +1,37 @@
 {
-  "_comment": "阶段 1b 模型策略。haiku 默认 disabled；sonnet 默认 omit（不传 thinking）。",
+  "_comment": "2026-12-04：两个角色（haiku/sonnet 只是角色名）都改用 claude-opus-5-5，adaptive thinking，effort=medium。思考 token 计入 max_tokens，故上限调高。",
   "roles": {
     "haiku": {
       "thinking": {
-        "mode": "disabled"
+        "mode": "adaptive",
+        "effort": "medium"
       },
       "allow_default_thinking": false
     },
     "sonnet": {
       "thinking": {
-        "mode": "omit"
+        "mode": "adaptive",
+        "effort": "medium"
       },
       "allow_default_thinking": false
     }
   },
   "steps": {
-    "default": { "max_tokens": 2048 },
-    "json": { "max_tokens": 2000 },
-    "smoke_json": { "max_tokens": 512 },
-    "smoke_stream": { "max_tokens": 512 },
-    "smoke_truncate": { "max_tokens": 5 }
+    "default": {
+      "max_tokens": 8000
+    },
+    "json": {
+      "max_tokens": 8000
+    },
+    "smoke_json": {
+      "max_tokens": 512
+    },
+    "smoke_stream": {
+      "max_tokens": 512
+    },
+    "smoke_truncate": {
+      "max_tokens": 5
+    }
   },
   "cache": {
     "default_ttl": "5m"

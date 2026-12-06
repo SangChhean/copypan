@@ -323,8 +323,8 @@ class LLMClient:
 
     api_key: str
     base_url: str = OFFICIAL_BASE
-    model_haiku: str = "claude-haiku-5-5"
-    model_sonnet: str = "claude-sonnet-5-5"
+    model_haiku: str = "claude-opus-5-5"
+    model_sonnet: str = "claude-opus-5-5"
     policy: dict[str, Any] = field(default_factory=dict)
     max_concurrency_haiku: int = 16
     max_concurrency_sonnet: int = 6

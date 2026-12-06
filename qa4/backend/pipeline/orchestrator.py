@@ -319,8 +319,23 @@ async def run_pipeline(
             yield _done_payload(ctx)
             return
 
+        from pipeline import verse_list as _verse_list
+
+        # ---- 经节清单：问「与某主题有关联的经节」→ 列恢复本经文 + 1~2 句注解/职事说明，不调模型写文章 ----
+        if _verse_list.wants_verse_list(ctx, deps.cfg or {}):
+            yield step_event(4, "开始")
+            ctx.layers = await timed(ctx, 4, step04_layer1.run(ctx, deps), await _budget(4))
+            yield step_event(4, "完成")
+            ctx.record(5, skipped=True, reason="verse_list")
+            yield step_event(6, "开始")
+            await timed(ctx, 6, _verse_list.run(ctx, deps), await _budget(6))
+            yield step_event(6, "完成")
+            ctx.record(7, skipped=True, reason="verse_list")
+            yield step_event(8, "开始")
+            ctx.record(8, skipped=True, reason="verse_list", skip_llm=True)
+            yield step_event(8, "完成")
         # ---- 汇集（规则短路）：只出结构化列表，不调模型、不连 ES ----
-        if (ctx.plan.source or "") == "collection_rule":
+        elif (ctx.plan.source or "") == "collection_rule":
             ctx.record(4, skipped=True, reason="collection_rule")
             ctx.record(5, skipped=True, reason="collection_rule")
             yield step_event(6, "开始")

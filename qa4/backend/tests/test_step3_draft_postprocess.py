@@ -38,12 +38,14 @@ class TestStep3Adversarial(unittest.TestCase):
         data = parse_json_loose(case["raw_text"])
         self.assertIsInstance(data, dict)
         plan = postprocess(data, "什么是爱", self.deps)
-        self.assertEqual(plan.main_type, "定义")
+        # 「定义」已不在白名单 → 并入「真理」
+        self.assertEqual(plan.main_type, "真理")
 
     def test_unknown_type_coerced(self):
         case = next(c for c in self.cases if c["id"] == "unknown_type")
         plan = postprocess(case["raw"], "什么是爱", self.deps)
-        self.assertEqual(plan.main_type, QType.默认.value)
+        # coerce_qtype 先落到「默认」，白名单再并入「真理」
+        self.assertEqual(plan.main_type, "真理")
 
     def test_five_subq_truncated(self):
         case = next(c for c in self.cases if c["id"] == "five_subq")
@@ -54,7 +56,8 @@ class TestStep3Adversarial(unittest.TestCase):
         case = next(c for c in self.cases if c["id"] == "bad_life_book")
         plan = postprocess(case["raw"], "取篇", self.deps)
         self.assertTrue(plan.degraded)
-        self.assertEqual(plan.main_type, QType.默认.value)
+        # 定向失败原写「默认」，白名单并入「真理」
+        self.assertEqual(plan.main_type, "真理")
 
     def test_missing_fields_fills_subq(self):
         case = next(c for c in self.cases if c["id"] == "missing_fields")

@@ -29,12 +29,12 @@ class TestPromptChannel(unittest.TestCase):
         self.assertIn("channel=stable", reg.version_key())
 
     def test_draft_loads_v01_not_placeholder(self):
-        """draft 通道加载非占位 step3（当前 draft=true 为 v0.2，不再是 v0.1）。"""
+        """draft 通道加载非占位 step3（当前 draft=true 为 v0.3）。"""
         os.environ["QA4_PROMPT_CHANNEL"] = "draft"
         reg = PromptRegistry()
         self.assertEqual(reg.channel, "draft")
         tpl = reg.get("step3")
-        self.assertEqual(tpl.version, "v0.2")
+        self.assertEqual(tpl.version, "v0.3")
         self.assertFalse(tpl.placeholder)
         self.assertTrue(tpl.draft)
         self.assertIn("channel=draft", reg.version_key())

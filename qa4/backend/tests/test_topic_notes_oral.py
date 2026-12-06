@@ -279,7 +279,7 @@ class TestStableVersionKeyStillV1(unittest.TestCase):
         reg = PromptRegistry(channel="stable")
         self.assertEqual(reg.versions()["step3"], "v1.0")
         draft = PromptRegistry(channel="draft")
-        self.assertEqual(draft.get("step3").version, "v0.2")
+        self.assertEqual(draft.get("step3").version, "v0.3")
 
 
 if __name__ == "__main__":

@@ -454,7 +454,7 @@ import {
   freezeElapsedOnFirstToken,
   resolveAnswerElapsed,
 } from '../utils/answerMeta.js'
-import { createTypewriter, citeSupNoRenumber } from '../utils/typewriter.js'
+import { createTypewriter } from '../utils/typewriter.js'
 import {
   computeChatScrollTarget,
   questionOffsetTopInContainer,
@@ -475,7 +475,8 @@ function clearActiveTypewriter() {
 }
 
 function renderTypingHtml(text) {
-  return decorateAnswerHtml(citeSupNoRenumber(text))
+  // 打字过程中就按首次出现顺序重编号，与完成后的编号一致，避免 [27] 之类跳变
+  return decorateAnswerHtml(renderCitationsMarkdown(text, []).body)
 }
 
 /** 对齐 3.0：经 messages 里的 Proxy 读写，避免改 push 前的原始对象不触发视图更新。 */
@@ -729,7 +730,8 @@ function displayBib(m) {
 }
 
 function displayPlain(m) {
-  if (!m.currentLang || m.currentLang === 'zh') return m.notFoundMsg || m.plain || ''
+  // 复制用重编号后的正文，与书目编号一致（m.plain 是后端原始段落号）
+  if (!m.currentLang || m.currentLang === 'zh') return m.notFoundMsg || m.plainDisplay || m.plain || ''
   const tr = m.translatedAnswers?.[m.currentLang]
   if (tr?.answer) return tr.answer
   return m.translatedPlain || m.notFoundMsg || m.plain || ''
@@ -1690,6 +1692,10 @@ async function stopAndTranscribe() {
 }
 .qa-answer-body :deep(.quote) {
   background: #fff8e6;
+}
+.qa-answer-body :deep(.qa-key-point) {
+  color: var(--color-primary, #8B6914);
+  font-weight: 600;
 }
 .qa-answer-body :deep(.induction) {
   color: var(--color-text-secondary);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
+import { formatSourceTitle,
   createStreamState,
   applyEvent,
   truncateHistory,
@@ -786,6 +786,20 @@ describe('streamState', () => {
     expect(showAnswerLangBar({ intent: 'advance', advanceData: { tip: 'x', items: [] } })).toBe(
       false,
     )
+  })
+
+  it('format_source_title_dedupes_book_and_message', () => {
+    expect(
+      formatSourceTitle('倪柝声文集第三辑第十一册，倪柝声恢复职事过程中信息记录', '第五篇　同工聚会（三）－教会在地上的路--倪柝声恢复职事过程中信息记录'),
+    ).toBe('倪柝声文集第三辑第十一册，倪柝声恢复职事过程中信息记录 第五篇　同工聚会（三）－教会在地上的路')
+    expect(
+      formatSourceTitle('倪柝声文集第二辑第十八册', '一般的信息（卷二）倪柝声文集第二辑第十八册，一般的信息（卷二）'),
+    ).toBe('倪柝声文集第二辑第十八册，一般的信息（卷二）')
+    expect(formatSourceTitle('倪柝声文集第二辑第十八册 一般的信息（卷二）', '倪柝声文集第二辑第十八册，一般的信息（卷二）')).toBe(
+      '倪柝声文集第二辑第十八册，一般的信息（卷二）',
+    )
+    expect(formatSourceTitle('罗马书生命读经', '第六十二篇　三一神的生命分赐')).toBe('罗马书生命读经 第六十二篇　三一神的生命分赐')
+    expect(formatSourceTitle('甲', '')).toBe('甲')
   })
 
   it('done_citations_render_superscripts', () => {

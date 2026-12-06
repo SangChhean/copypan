@@ -141,6 +141,29 @@ def _coerce_topic_notes_plan(plan: Plan, raw: dict[str, Any]) -> Plan:
     return plan
 
 
+def enabled_qtypes() -> frozenset[str]:
+    """step3 白名单（config/enabled_types.json）。"""
+    from config import load_config_json
+
+    cfg = load_config_json("enabled_types.json")
+    return frozenset(str(x) for x in (cfg.get("enabled") or []) if str(x).strip())
+
+
+def apply_enabled_qtypes(plan: Plan) -> Plan:
+    """main_type / 子问题 qtype 不在白名单 →「真理」；并清空 compare_objects。"""
+    allowed = enabled_qtypes()
+    fallback = QType.真理.value
+    if plan.main_type not in allowed:
+        plan.main_type = fallback
+    for sq in plan.subquestions or []:
+        if sq.qtype not in allowed:
+            sq.qtype = fallback
+        # 被关的「比较」等不再保留对象列表，避免下游按比较特殊路径处理
+        if sq.qtype != "比较":
+            sq.compare_objects = []
+    return plan
+
+
 def postprocess(raw: dict[str, Any], question: str, deps: Any) -> Plan:
     # 先保留 raw 中的「话题注解」，避免 validator 之外丢失话题词
     raw = dict(raw or {})
@@ -173,6 +196,8 @@ def postprocess(raw: dict[str, Any], question: str, deps: Any) -> Plan:
             # 模型给的诗歌系列若为中文名，规范化为逻辑码
             if plan.main_type == "诗歌" and plan.locator:
                 plan.locator.hymn_series = _logical_hymn_series(plan.locator.hymn_series)
+    # 白名单：草稿/stable 通道均生效；话题注解已在上方收成「注解」
+    plan = apply_enabled_qtypes(plan)
     return plan
 
 

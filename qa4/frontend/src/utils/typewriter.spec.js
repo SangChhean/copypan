@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { citeSupNoRenumber, createTypewriter, TICK_MS, DONE_POLL_MS } from './typewriter.js'
+import { citeSupNoRenumber, createTypewriter, charsForTick, TICK_MS, DONE_POLL_MS, CHARS_PER_TICK } from './typewriter.js'
 import { renderCitationsMarkdown } from './streamState.js'
 
 describe('typewriter (3.0 port)', () => {
@@ -10,19 +10,20 @@ describe('typewriter (3.0 port)', () => {
     vi.useRealTimers()
   })
 
-  it('queue_drains_one_char_per_20ms_in_order', async () => {
+  it('queue_drains_chars_per_tick_in_order', async () => {
+    expect(CHARS_PER_TICK).toBe(3)
     const texts = []
     const tw = createTypewriter({ onChar: (t) => texts.push(t) })
-    tw.push('甲乙丙')
-    expect(tw.getQueue()).toEqual(['甲', '乙', '丙'])
-    await vi.advanceTimersByTimeAsync(TICK_MS)
-    expect(tw.getDisplayed()).toBe('甲')
-    await vi.advanceTimersByTimeAsync(TICK_MS)
-    expect(tw.getDisplayed()).toBe('甲乙')
+    tw.push('甲乙丙丁戊己庚')
+    expect(tw.getQueueLength()).toBe(7)
     await vi.advanceTimersByTimeAsync(TICK_MS)
     expect(tw.getDisplayed()).toBe('甲乙丙')
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(tw.getDisplayed()).toBe('甲乙丙丁戊己')
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(tw.getDisplayed()).toBe('甲乙丙丁戊己庚')
     expect(tw.getQueueLength()).toBe(0)
-    expect(texts).toEqual(['甲', '甲乙', '甲乙丙'])
+    expect(texts).toEqual(['甲乙丙', '甲乙丙丁戊己', '甲乙丙丁戊己庚'])
   })
 
   it('done_waits_until_queue_empty_then_stop', async () => {
@@ -73,12 +74,14 @@ describe('typewriter (3.0 port)', () => {
     expect(final.plainBody).toContain('[1]')
   })
 
-  it('fixed_20ms_not_adaptive_one_char_even_with_backlog', async () => {
+  it('catches_up_when_backlog_large', async () => {
+    expect(charsForTick(10)).toBe(3)
+    expect(charsForTick(300)).toBe(3)
+    expect(charsForTick(1000)).toBe(10)
     const tw = createTypewriter()
-    tw.push('字'.repeat(10))
+    tw.push('字'.repeat(1000))
     await vi.advanceTimersByTimeAsync(TICK_MS)
-    // 3.0：每 tick 严格 1 字，不因积压加速
-    expect(tw.getDisplayed().length).toBe(1)
-    expect(tw.getQueueLength()).toBe(9)
+    expect(tw.getDisplayed().length).toBe(10)
+    expect(tw.getQueueLength()).toBe(990)
   })
 })

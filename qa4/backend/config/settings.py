@@ -73,12 +73,12 @@ class Settings:
     # 阶段 1b
     anthropic_api_key: str = ""
     anthropic_base_url: str = "https://api.anthropic.com"
-    model_haiku: str = "claude-haiku-5-5"
-    model_sonnet: str = "claude-sonnet-5-5"
+    model_haiku: str = "claude-opus-5-5"
+    model_sonnet: str = "claude-opus-5-5"
     llm_max_concurrency_haiku: int = 16
     llm_max_concurrency_sonnet: int = 6
-    llm_timeout_haiku_s: float = 30.0
-    llm_timeout_sonnet_s: float = 120.0
+    llm_timeout_haiku_s: float = 120.0
+    llm_timeout_sonnet_s: float = 180.0
     llm_max_retries: int = 2
     llm_strict_model: bool = False
     llm_policy: dict[str, Any] = field(default_factory=dict)
@@ -172,8 +172,8 @@ def get_settings(*, require_runtime: bool = False) -> Settings:
     )
 
     redis_prefix = _get("QA4_REDIS_PREFIX", "qa4:") or "qa4:"
-    model_fast = _get("QA4_MODEL_FAST", "claude-haiku-5-5") or "claude-haiku-5-5"
-    model_main = _get("QA4_MODEL_MAIN", "claude-sonnet-5-5") or "claude-sonnet-5-5"
+    model_fast = _get("QA4_MODEL_FAST", "claude-opus-5-5") or "claude-opus-5-5"
+    model_main = _get("QA4_MODEL_MAIN", "claude-opus-5-5") or "claude-opus-5-5"
     daily_limit = int(_get("QA4_DAILY_LIMIT_DEFAULT", "30") or "30")
     fake_llm = (_get("QA4_FAKE_LLM", "0") or "0").strip() in {"1", "true", "True", "yes", "YES"}
     jwt_expire_days = int(_get("QA4_JWT_EXPIRE_DAYS", "7") or "7")
@@ -202,8 +202,8 @@ def get_settings(*, require_runtime: bool = False) -> Settings:
     model_sonnet = (_get("QA4_MODEL_SONNET", "") or "").strip() or model_main
     llm_max_concurrency_haiku = int(_get("QA4_LLM_MAX_CONCURRENCY_HAIKU", "16") or "16")
     llm_max_concurrency_sonnet = int(_get("QA4_LLM_MAX_CONCURRENCY_SONNET", "6") or "6")
-    llm_timeout_haiku_s = float(_get("QA4_LLM_TIMEOUT_HAIKU_S", "30") or "30")
-    llm_timeout_sonnet_s = float(_get("QA4_LLM_TIMEOUT_SONNET_S", "120") or "120")
+    llm_timeout_haiku_s = float(_get("QA4_LLM_TIMEOUT_HAIKU_S", "120") or "120")
+    llm_timeout_sonnet_s = float(_get("QA4_LLM_TIMEOUT_SONNET_S", "180") or "180")
     llm_max_retries = int(_get("QA4_LLM_MAX_RETRIES", "2") or "2")
     llm_strict_model = (_get("QA4_LLM_STRICT_MODEL", "0") or "0").strip() in {
         "1",

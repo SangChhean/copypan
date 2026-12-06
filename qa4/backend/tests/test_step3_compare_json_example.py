@@ -1,6 +1,5 @@
-
 # -*- coding: utf-8 -*-
-"""step3 草稿 JSON 须含比较示例，且 compare_objects 合格。"""
+"""step3 draft：比较题型已关闭；提示词无比较 JSON 示例；后处理把「比较」收成真理。"""
 
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from pipeline.step03_plan import postprocess
 
 _JSON_OBJ_RE = re.compile(r"\{\{[^{}]*(?:\{\{[^{}]*\}\}[^{}]*)*\}\}", re.DOTALL)
 
+
 def _extract_plans(text: str) -> list[dict]:
     out: list[dict] = []
     for m in _JSON_OBJ_RE.finditer(text):
@@ -36,26 +36,49 @@ def _extract_plans(text: str) -> list[dict]:
             out.append(obj)
     return out
 
+
 class TestStep3CompareJsonExample(unittest.TestCase):
-    def test_compare_example_present_and_ok(self):
+    def test_draft_prompt_has_no_compare_example(self):
+        """v0.3 一般类已关掉比较：draft 提示词 JSON 示例不应再出现 main_type=比较。"""
         tpl = PromptRegistry(channel="draft").get("step3")
+        self.assertEqual(tpl.version, "v0.3")
         plans = _extract_plans(tpl.text)
         compares = [p for p in plans if p.get("main_type") == "比较"]
-        self.assertGreaterEqual(len(compares), 1, msg="缺少比较 JSON 示例")
+        self.assertEqual(len(compares), 0, msg=f"draft 不应再含比较示例：{compares}")
+
+    def test_postprocess_compare_becomes_truth(self):
         deps = SimpleNamespace(
             cfg={"max_subquestions": 4},
             life_books=[],
             feasts=[],
             bible=None,
         )
-        for raw in compares:
-            sq0 = (raw.get("subquestions") or [{}])[0]
-            objs = sq0.get("compare_objects") or []
-            self.assertEqual(len(objs), 2, msg=f"compare_objects 须两个：{objs}")
-            plan = postprocess(raw, str(sq0.get("text") or "比较"), deps)
-            self.assertFalse(plan.degraded)
-            self.assertEqual(plan.main_type, "比较")
-            self.assertEqual(len(plan.subquestions[0].compare_objects), 2)
+        raw = {
+            "main_type": "比较",
+            "restrictions": [],
+            "complex": False,
+            "subquestions": [
+                {
+                    "text": "比较魂与灵",
+                    "qtype": "比较",
+                    "scope": None,
+                    "synthesis": False,
+                    "depends_on": [],
+                    "compare_objects": ["魂", "灵"],
+                }
+            ],
+            "sensitive": False,
+            "understanding": "比较魂与灵两个对象",
+            "locator": None,
+            "source": "model",
+            "hymn_refs": [],
+        }
+        plan = postprocess(raw, "比较魂与灵", deps)
+        self.assertFalse(plan.degraded)
+        self.assertEqual(plan.main_type, "真理")
+        self.assertEqual(plan.subquestions[0].qtype, "真理")
+        self.assertEqual(plan.subquestions[0].compare_objects, [])
+
 
 if __name__ == "__main__":
     unittest.main()

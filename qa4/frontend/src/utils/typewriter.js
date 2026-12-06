@@ -1,9 +1,20 @@
 /**
  * 打字机队列 —— 原样对齐 3.0 front_qa QAPage.vue 1125–1179 / 1627–1636。
- * 每 20ms 出一个字；done 时轮询等队列空再 stop。
+ * 每 20ms 出 CHARS_PER_TICK 个字（约 150 字/秒）；积压超过 CATCH_UP_BACKLOG 字时按积压加速追赶；
+ * done 时轮询等队列空再 stop。（3.0 为每 20ms 1 字、不加速，qa4 嫌慢已改。）
  */
 
 export const TICK_MS = 20
+export const CHARS_PER_TICK = 3
+/** 积压超过此数时，每 tick 出 积压/CATCH_UP_DIVISOR 个字（向上取整），约 2 秒内追平 */
+export const CATCH_UP_BACKLOG = 300
+export const CATCH_UP_DIVISOR = 100
+
+/** 本 tick 出几个字 */
+export function charsForTick(backlog) {
+  if (backlog > CATCH_UP_BACKLOG) return Math.max(CHARS_PER_TICK, Math.ceil(backlog / CATCH_UP_DIVISOR))
+  return CHARS_PER_TICK
+}
 export const DONE_POLL_MS = 50
 
 /**
@@ -37,8 +48,8 @@ export function createTypewriter(opts = {}) {
     if (timer != null) return
     timer = setIntervalFn(() => {
       if (queue.length === 0) return
-      const char = queue.shift()
-      displayed += char
+      const n = charsForTick(queue.length)
+      displayed += queue.splice(0, n).join('')
       onChar?.(displayed)
     }, TICK_MS)
   }
@@ -87,8 +98,8 @@ export function createTypewriter(opts = {}) {
   /** 测试用 */
   function tickOnce() {
     if (queue.length === 0) return
-    const char = queue.shift()
-    displayed += char
+    const n = charsForTick(queue.length)
+    displayed += queue.splice(0, n).join('')
     onChar?.(displayed)
   }
 

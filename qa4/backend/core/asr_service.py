@@ -71,11 +71,13 @@ async def correct_transcript(text: str) -> str:
             return text
         client = AsyncAnthropic(api_key=api_key)
         response = await client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=500,
+            model="claude-opus-5-5",
+            max_tokens=4000,
+            thinking={"type": "adaptive"},
+            output_config={"effort": "medium"},
             messages=[{"role": "user", "content": prompt}],
         )
-        corrected = (response.content[0].text or "").strip()
+        corrected = "".join(getattr(b, "text", "") or "" for b in response.content if getattr(b, "type", "") == "text").strip()
         return corrected if corrected else text
     except Exception as e:
         logger.warning("ASR 校对失败: %s", e)

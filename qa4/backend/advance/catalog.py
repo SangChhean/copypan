@@ -50,6 +50,12 @@ def reset_catalog() -> None:
     global _ENTRIES, _BY_ID
     _ENTRIES = None
     _BY_ID = None
+    try:
+        from advance.co_bring import reset_co_bring
+
+        reset_co_bring()
+    except Exception:
+        pass
 
 
 def get_entries(advance_dir: Optional[Path] = None) -> list[dict[str, Any]]:

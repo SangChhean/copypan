@@ -286,6 +286,8 @@ def build_deps(
         "sonnet": settings.model_sonnet,
         "policy": (getattr(settings, "llm_policy", {}) or {}).get("roles"),
         "mode": llm_mode,
+        # 改了回答流程（不只是提示词/模型）时改这个值，让旧缓存失效
+        "salt": cfg.get("answer_cache_salt", ""),
     }
     cache = AnswerCache(store, cfg, prompt_version=prompts.version_key(), model_config=model_config)
     tcfg = cfg.get("traces") if isinstance(cfg.get("traces"), dict) else {}

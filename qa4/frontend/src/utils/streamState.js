@@ -88,6 +88,36 @@ export function truncateHistory(turns, limit = 3) {
   return arr.slice(-limit)
 }
 
+/** 书目标题：去掉篇题尾部重复的「--书名」，书名与篇题互相包含时只留一份。 */
+export function formatSourceTitle(bookTitle, messageTitle) {
+  const book = String(bookTitle || '').trim()
+  let msg = String(messageTitle || '').trim()
+  const norm = (s) => String(s || '').replace(/[\s，,、　]/g, '')
+  // 倪柝声文集篇题形如「第五篇　标题--一般的信息（卷二）」：尾部「--…」已在书名里则去掉
+  const dash = msg.lastIndexOf('--')
+  if (dash > 0) {
+    const tail = msg.slice(dash + 2).trim()
+    if (!tail || norm(book).includes(norm(tail))) msg = msg.slice(0, dash).trim()
+  }
+  if (!book) return msg
+  if (!msg) return book
+  const nb = norm(book)
+  const nm = norm(msg)
+  if (nm.includes(nb)) {
+    // 篇题形如「X书名，X」：前缀 X 在后面重复出现时，从书名处截取
+    const i = msg.indexOf(book)
+    if (i > 0) {
+      const rest = msg.slice(i)
+      if (norm(rest).includes(norm(msg.slice(0, i)))) return rest
+    }
+    return msg
+  }
+  if (nb.includes(nm)) return book
+  // 篇题以书名后半（逗号后的书名）开头再接全称的情况：去掉篇题里重复的书名部分
+  if (nm.endsWith(nb)) return msg
+  return `${book} ${msg}`
+}
+
 /**
  * 按正文中 [n] 首次出现顺序重编显示编号 1、2、3…；
  * data-n 仍为原始段落号（供点击/悬浮查原文）；书目只含实际引用到的条目。
@@ -130,7 +160,7 @@ export function renderCitationsMarkdown(text, citations) {
     const loc = (c && c.location) || {}
     const index = (c && c.index) || ''
     // map_note 对齐 3.0：书目用 source_zh（恢复本注释）；空则回退 book+message
-    let zhBody = `${c.book_title || ''} ${c.message_title || ''}`.trim()
+    let zhBody = formatSourceTitle(c.book_title, c.message_title)
     if (index === 'map_note') {
       const raw = String(loc.source_zh || '').trim()
       const cleaned = raw.replace(/^[（(]+/, '').replace(/[）)]+$/, '').trim()
@@ -161,6 +191,7 @@ export function renderCitationsMarkdown(text, citations) {
 function decorateInline(chunk) {
   return String(chunk || '')
     .replace(/〔归纳〕/g, '<em class="induction">〔归纳〕</em>')
+    .replace(/【核心要点】/g, '<span class="qa-key-point">【核心要点】</span>')
     .replace(/「([^」]+)」/g, '<span class="quote">「$1」</span>')
     .replace(/〔未核实〕/g, '<mark class="unverified">〔未核实〕</mark>')
 }

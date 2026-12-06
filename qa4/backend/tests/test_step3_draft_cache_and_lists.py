@@ -128,7 +128,8 @@ class TestStep3SystemCacheSplit(unittest.IsolatedAsyncioTestCase):
         ctx.rule_hits = [{"kind": "scripture", "labels": ["约3:16"], "n": 1}]
 
         plan = await _run_llm(ctx, deps)
-        self.assertEqual(plan.main_type, "默认")
+        # FakeLLM 返回「默认」；白名单后处理并入「真理」
+        self.assertEqual(plan.main_type, "真理")
         system = captured["system"]
         user = captured["user"]
         self.assertIsInstance(system, list)

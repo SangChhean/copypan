@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,10 +16,14 @@ for p in (_BACKEND, str(_TOOLS)):
         sys.path.insert(0, str(p))
 
 from advance.catalog import get_entries, reset_catalog
+from advance.co_bring import CoBringError, load_co_bring
 from advance.parse import (
     extract_advance_topic,
+    iter_modifier_stages,
     match_advance_question,
     strip_advance_modifiers,
+    strip_question_frame,
+    strip_question_tail,
 )
 from advance.query import (
     c_key_accepted,
@@ -159,6 +164,135 @@ class TestAdvanceParse(unittest.TestCase):
         self.assertIsNone(match_advance_question("什么是圣经的进展"))
         self.assertIsNone(match_advance_question("汇集国度的进展"))
 
+    def test_fazhan_trigger_parity(self):
+        """「发展」与「进展」同等触发；主题一致；汇集仍排除。"""
+        self.assertEqual(match_advance_question("关于召会生活的发展"), "召会生活")
+        self.assertEqual(match_advance_question("关于召会生活的进展"), "召会生活")
+        self.assertEqual(extract_advance_topic("关于召会生活的发展"), "召会生活")
+        self.assertEqual(extract_advance_topic("召会生活的发展"), "召会生活")
+        self.assertEqual(
+            extract_advance_topic("关于召会生活的发展"),
+            extract_advance_topic("关于召会生活的进展"),
+        )
+        self.assertIsNone(match_advance_question("汇集召会生活的发展"))
+        self.assertIsNone(match_advance_question("汇集国度的发展"))
+        self.assertIsNone(match_advance_question("发展"))
+        self.assertIsNone(match_advance_question("什么是圣经的发展"))
+        # 命中篇与「进展」句式完全一致
+        reset_catalog()
+        r_f = resolve_advance(
+            "关于召会生活的发展",
+            match_advance_question("关于召会生活的发展"),
+        )
+        r_j = resolve_advance(
+            "关于召会生活的进展",
+            match_advance_question("关于召会生活的进展"),
+        )
+        self.assertEqual([h.title for h in r_f.hits], [h.title for h in r_j.hits])
+        self.assertEqual([h.title for h in r_f.hits], ["召会生活"])
+        r_f2 = resolve_advance(
+            "关于基督的身体的发展",
+            match_advance_question("关于基督的身体的发展"),
+        )
+        r_j2 = resolve_advance(
+            "关于基督的身体的进展",
+            match_advance_question("关于基督的身体的进展"),
+        )
+        self.assertEqual([h.title for h in r_f2.hits], [h.title for h in r_j2.hits])
+        self.assertEqual(len(r_f2.hits), 7)
+
+    def test_fazhan_terminal_and_revelation_b(self):
+        """发展收尾触发；的启示仅 B 剥；教育不短路；汇集/方向不触发。"""
+        # 触发且主题正确
+        self.assertEqual(match_advance_question("关于召会生活的发展"), "召会生活")
+        self.assertEqual(match_advance_question("召会生活的发展"), "召会生活")
+        self.assertEqual(match_advance_question("召会生活的发展情况"), "召会生活")
+        self.assertEqual(match_advance_question("召会的发展历史"), "召会")
+        self.assertEqual(
+            match_advance_question("国度这个真理是怎么发展的？"), "国度"
+        )
+        self.assertEqual(match_advance_question("国度是怎么发展的？"), "国度")
+        # 抽取不剥的启示；B 后再成「新约职事」
+        self.assertEqual(
+            match_advance_question("新约职事的启示怎样发展？"), "新约职事的启示"
+        )
+        self.assertEqual(
+            match_advance_question("神圣的启示怎样发展？"), "神圣的启示"
+        )
+        self.assertEqual(
+            match_advance_question("关于神圣的启示的发展"), "神圣的启示"
+        )
+        self.assertEqual(extract_advance_topic("国度的进展"), "国度")
+
+        # 不触发
+        self.assertIsNone(match_advance_question("召会的发展方向是什么？"))
+        self.assertIsNone(match_advance_question("教育的发展趋势如何？"))
+        self.assertIsNone(match_advance_question("召会发展的前景怎样？"))
+        self.assertIsNone(match_advance_question("汇集国度的发展"))
+        self.assertIsNone(match_advance_question("汇集召会生活的发展"))
+
+        # 触发（收尾）但不一定有篇
+        self.assertEqual(match_advance_question("教育怎么发展？"), "教育")
+
+        reset_catalog()
+        r_sh = resolve_advance(
+            "神圣的启示怎样发展？",
+            match_advance_question("神圣的启示怎样发展？"),
+        )
+        self.assertEqual([h.title for h in r_sh.hits], ["神圣的启示"])
+        self.assertEqual(r_sh.match_path, "A")
+        self.assertEqual(r_sh.topic, "神圣的启示")
+
+        r_sh2 = resolve_advance(
+            "关于神圣的启示的发展",
+            match_advance_question("关于神圣的启示的发展"),
+        )
+        self.assertEqual([h.title for h in r_sh2.hits], ["神圣的启示"])
+        self.assertEqual(r_sh2.match_path, "A")
+
+        r_n = resolve_advance(
+            "新约职事的启示怎样发展？",
+            match_advance_question("新约职事的启示怎样发展？"),
+        )
+        self.assertEqual([h.title for h in r_n.hits], ["新约的职事"])
+        self.assertEqual(r_n.match_path, "B")
+        self.assertEqual(r_n.topic, "新约职事")  # B 剥的启示后的主题
+
+        r_g = resolve_advance(
+            "国度这个真理是怎么发展的？",
+            match_advance_question("国度这个真理是怎么发展的？"),
+        )
+        self.assertEqual([h.title for h in r_g.hits], ["国度"])
+        self.assertEqual(r_g.match_path, "A")
+
+        r_edu = resolve_advance(
+            "教育怎么发展？",
+            match_advance_question("教育怎么发展？"),
+        )
+        self.assertEqual(r_edu.hits, [])
+
+        from pipeline.step03_rules import apply_rule_plan
+
+        class _Deps:
+            pass
+
+        out = apply_rule_plan("教育怎么发展？", "教育怎么发展？", _Deps())
+        self.assertFalse(out.skip_llm)
+        self.assertTrue(
+            out.plan is None or getattr(out.plan, "source", None) != "advance_rule"
+        )
+
+        out_dir = apply_rule_plan(
+            "召会的发展方向是什么？", "召会的发展方向是什么？", _Deps()
+        )
+        self.assertFalse(out_dir.skip_llm)
+        kinds_dir = [h.get("kind") for h in (out_dir.rule_hits or [])]
+        self.assertNotIn("advance", kinds_dir)
+
+        out_hui = apply_rule_plan("汇集国度的发展", "汇集国度的发展", _Deps())
+        kinds = [h.get("kind") for h in (out_hui.rule_hits or [])]
+        self.assertNotIn("advance", kinds)
+
     def test_strip_modifiers_b(self):
         self.assertEqual(strip_advance_modifiers("圣经在职事信息中"), "圣经")
         self.assertEqual(strip_advance_modifiers("圣经有什么"), "圣经")
@@ -169,6 +303,118 @@ class TestAdvanceParse(unittest.TestCase):
         )
         self.assertEqual(strip_advance_modifiers("神的经纶一路"), "神的经纶")
         self.assertEqual(strip_advance_modifiers("召会怎么样"), "召会")
+        self.assertEqual(strip_advance_modifiers("新约职事的启示"), "新约职事")
+        self.assertEqual(strip_advance_modifiers("这个启示"), "")
+
+
+class TestCoBring(unittest.TestCase):
+    """同时带出对应表：并集、同名第一、单向、约/信、加载校验。"""
+
+    def setUp(self):
+        reset_catalog()
+
+    def _titles(self, q: str) -> list[str]:
+        topic = match_advance_question(q)
+        self.assertIsNotNone(topic)
+        r = resolve_advance(q, topic)
+        return [h.title for h in r.hits]
+
+    def test_christ_eight_first_is_christ(self):
+        titles = self._titles("关于基督的发展")
+        self.assertEqual(len(titles), 8)
+        self.assertEqual(titles[0], "基督")
+
+    def test_body_seven(self):
+        t1 = self._titles("关于基督的身体的发展")
+        t2 = self._titles("关于身体的发展")
+        self.assertEqual(len(t1), 7)
+        self.assertEqual(len(t2), 7)
+        self.assertIn("基督生机的身体", t1)
+        self.assertEqual(t1, t2)
+
+    def test_church_seven_first_is_jiaohui(self):
+        titles = self._titles("关于教会的发展")
+        self.assertEqual(len(titles), 7)
+        self.assertEqual(titles[0], "教会")
+
+    def test_local_church_three(self):
+        self.assertEqual(len(self._titles("关于地方召会的发展")), 3)
+
+    def test_recovery_three(self):
+        self.assertEqual(len(self._titles("关于恢复的发展")), 3)
+
+    def test_work_three(self):
+        self.assertEqual(len(self._titles("关于工作的发展")), 3)
+
+    def test_work_titles_single_each(self):
+        for q in (
+            "关于主恢复的工作的发展",
+            "关于神中心的工作的发展",
+            "关于基督的身位与工作的发展",
+        ):
+            titles = self._titles(q)
+            self.assertEqual(len(titles), 1, q)
+
+    def test_covenant_and_faith_alone(self):
+        self.assertEqual(self._titles("关于约的发展"), ["约"])
+        self.assertEqual(self._titles("关于信的发展"), ["信"])
+
+    def test_church_life_still_one(self):
+        self.assertEqual(self._titles("关于召会生活的发展"), ["召会生活"])
+
+    def test_no_chain_that_spirit_not_pull_christ_row(self):
+        """问那灵带出「基督是那灵」，但不连锁带出「基督」行的其它成员。"""
+        titles = self._titles("关于那灵的发展")
+        self.assertEqual(titles, ["那灵", "基督是那灵"])
+        self.assertNotIn("基督的十字架", titles)
+        self.assertNotIn("基督的复活", titles)
+        # 问基督不带「那灵」行
+        christ = self._titles("关于基督的发展")
+        self.assertNotIn("那灵", christ)
+        self.assertNotIn("基督是那灵", christ)
+
+    def test_load_rejects_unknown_title(self):
+        entries = [{"id": "1", "title": "甲", "aliases": ["甲"], "content": "x"}]
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "co_bring.csv"
+            p.write_text(
+                "提问词,同时带出\n甲,甲、不存在的题目\n", encoding="utf-8-sig"
+            )
+            with self.assertRaises(CoBringError) as cm:
+                load_co_bring(p, entries=entries)
+            self.assertIn("不存在的题目", str(cm.exception))
+            self.assertIn("第 2 行", str(cm.exception))
+
+    def test_load_rejects_duplicate_query_word(self):
+        entries = [
+            {"id": "1", "title": "甲", "aliases": ["甲"], "content": "x"},
+            {"id": "2", "title": "乙", "aliases": ["乙"], "content": "y"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "co_bring.csv"
+            p.write_text(
+                "提问词,同时带出\n甲,甲、乙\n甲、丙,乙\n", encoding="utf-8-sig"
+            )
+            with self.assertRaises(CoBringError) as cm:
+                load_co_bring(p, entries=entries)
+            self.assertIn("重复", str(cm.exception))
+
+    def test_missing_file_returns_empty_and_warns(self):
+        """表文件不存在：空映射、警告日志；检索不报错，退回无表行为。"""
+        missing = Path(tempfile.mkdtemp()) / "no_such_co_bring.csv"
+        with self.assertLogs("advance.co_bring", level="WARNING") as cm:
+            mapping = load_co_bring(missing, entries=_SAMPLE_ENTRIES)
+        self.assertEqual(mapping, {})
+        self.assertTrue(any("不存在" in m for m in cm.output))
+
+        r = resolve_advance(
+            "关于基督的发展",
+            "基督",
+            entries=_SAMPLE_ENTRIES,
+            co_bring={},
+        )
+        self.assertEqual([h.title for h in r.hits], ["基督"])
+        self.assertEqual(r.match_path, "A")
 
 
 class TestAdvanceQuery(unittest.TestCase):
@@ -447,6 +693,175 @@ class TestAdvanceRules(unittest.TestCase):
         )
         ctx.answer = Answer(text="")
         self.assertFalse(should_cache(ctx))
+
+
+class TestAdvanceColloquialFrame(unittest.TestCase):
+    """口语长问句：框架/收尾不影响命中，也不丢「同时带出」。
+
+    对照基准：同一个说法直接问「X怎么进展？」的结果。
+    """
+
+    TEMPLATES = (
+        "在职事信息里，{X}是怎么进展的？",
+        "已过所有的信息当中，{X}怎么进展？",
+        "关于{X}的真理，在职事信息和节期纲目里，是怎么进展的？",
+        "我想了解一下，在已过的信息里，{X}是怎么发展的？",
+        "请问在主恢复的信息里，{X}的亮光一路是怎么进展的？",
+        "从倪弟兄到李弟兄，{X}是怎样一步步进展的？",
+        "{X}这个启示，在职事信息里怎么发展？",
+        "能不能说说{X}在各个阶段的进展？",
+        "{X}在不同时期的信息里有什么进展？",
+    )
+
+    def setUp(self):
+        reset_catalog()
+
+    def _titles(self, q: str) -> list[str]:
+        topic = match_advance_question(q)
+        self.assertIsNotNone(topic, q)
+        r = resolve_advance(q, topic)
+        return [h.title for h in r.hits]
+
+    def _assert_same_as_bare(self, word: str, *, skip=()):
+        base = sorted(self._titles(f"{word}怎么进展？"))
+        self.assertTrue(base, word)
+        for i, tpl in enumerate(self.TEMPLATES, start=1):
+            if i in skip:
+                continue
+            q = tpl.replace("{X}", word)
+            self.assertEqual(sorted(self._titles(q)), base, q)
+
+    def test_frame_and_tail_units(self):
+        self.assertEqual(strip_question_frame("已过的信息当中，新约的职事"), "新约的职事")
+        self.assertEqual(
+            strip_question_frame("了解一下，在已过的信息里，新约的职事"), "新约的职事"
+        )
+        self.assertEqual(strip_question_frame("在职事信息里，职事"), "职事")
+        self.assertEqual(strip_question_frame("已过的信息当中，主恢复"), "主恢复")
+        self.assertEqual(strip_question_tail("新约的职事的亮光一路"), "新约的职事")
+        self.assertEqual(strip_question_tail("新约的职事是怎样一步步"), "新约的职事")
+        self.assertEqual(strip_question_tail("新约的职事在各个阶段"), "新约的职事")
+        self.assertEqual(strip_question_tail("新约的职事的真理"), "新约的职事")
+        # 单独的「真理」是篇题，不剥
+        self.assertEqual(strip_question_tail("真理"), "真理")
+
+    def test_modifier_stages_do_not_overstrip(self):
+        stages = list(iter_modifier_stages("神圣的启示有什么"))
+        self.assertEqual(stages[0], "神圣的启示")
+        self.assertEqual(strip_advance_modifiers("神圣的启示有什么"), "神圣")
+
+    def test_multi_groups_survive_all_templates(self):
+        for word, n in (("基督", 8), ("召会", 7), ("教会", 7), ("身体", 7), ("生命", 5)):
+            base = self._titles(f"{word}怎么进展？")
+            self.assertEqual(len(base), n, word)
+            self._assert_same_as_bare(word)
+
+    def test_single_titles_stay_single_all_templates(self):
+        for word in ("新约的职事", "神圣的启示", "神的经纶", "读经之路", "召会生活"):
+            self.assertEqual(len(self._titles(f"{word}怎么进展？")), 1, word)
+            self._assert_same_as_bare(word, skip=(7,) if word == "神圣的启示" else ())
+
+    def test_short_forms_all_templates(self):
+        for word in ("新约职事", "身位与工作", "人灵", "经纶", "丰满"):
+            self._assert_same_as_bare(word)
+
+    def test_generic_words_that_are_also_frame_words(self):
+        # 「职事」「主恢复」「真理」既可能是主题也出现在框架里
+        for word in ("职事", "主恢复", "真理"):
+            self._assert_same_as_bare(word)
+
+    def test_full_title_containing_frame_char(self):
+        # 篇题本身含「在…里」，A 先行不被框架/修饰语破坏
+        self._assert_same_as_bare("在神圣历史里神的行动")
+
+    # ---- 口语长句：关键词锚定（K，路径记 C）与门闩 ----
+    def test_scope_words_are_not_topics(self):
+        """召会/主恢复/职事是「范围」时不当主题。"""
+        work3 = {"主恢复的工作", "神中心的工作", "基督的身位与工作"}
+        self.assertEqual(
+            set(self._titles("在召会历史中，工作的亮光怎么一点一点往前进展？")), work3
+        )
+        church7 = {"召会", "教会", "地方召会", "召会是新人", "召会生活", "金灯台", "耶稣的见证"}
+        self.assertEqual(
+            set(self._titles("你能告诉我主恢复在召会上的进展吗？")), church7
+        )
+        self.assertEqual(set(self._titles("如何看召会在主恢复里的进展")), church7)
+        self.assertEqual(
+            set(self._titles("说到建造，主恢复的进展如何？")),
+            {"基督身体的建造", "生命与建造", "神的建造"},
+        )
+
+    def test_modifier_nouns_are_not_topics(self):
+        # 「这一项真理」的真理、「聚会讲到」的聚会、「我是新人」的新人都不是主题
+        self.assertEqual(
+            self._titles("国度这一项真理，主的恢复里有什么进展没有？"), ["国度"]
+        )
+        self.assertEqual(
+            self._titles("最近聚会讲到末世论，想知道已过信息中它的发展"), ["末世论"]
+        )
+        self.assertEqual(
+            self._titles("我是新人，信在已过的信息里怎么进展的，能简单说说吗"), ["信"]
+        )
+        self.assertEqual(
+            set(self._titles("我最近在读事奉，想知道这方面的进展")),
+            {"事奉主", "祭司体系的事奉"},
+        )
+
+    def test_peida_modifier_keeps_shiqu_title(self):
+        """「配搭事奉」问的仍是事奉：不被「配搭事奉」词条挡掉，也不被范围词「职事（信息）」抢走。"""
+        want = {"事奉主", "祭司体系的事奉"}
+        for q in (
+            "已过的职事信息里，是怎么讲配搭事奉的发展",
+            "已过的职事信息里，配搭事奉是怎么进展的",
+            "职事信息里怎么讲配搭事奉的进展",
+            "配搭事奉的进展",
+            "配搭事奉怎么进展",
+        ):
+            self.assertEqual(set(self._titles(q)), want, q)
+
+    def test_everyday_words_do_not_hit(self):
+        """短词在日常用语里（我的工作/建造工程/信仰生活…）不能命中篇题。"""
+        for q in (
+            "我的工作进展不太顺利，怎么办？",
+            "这座建造工程的进展如何？",
+            "他的信仰生活有进展吗？",
+            "最近身体恢复得怎么样，有进展吗？",
+            "弟兄的生命成长有进展了吗？",
+        ):
+            topic = match_advance_question(q)
+            if topic is None:
+                continue
+            self.assertEqual(self._titles(q), [], q)
+
+    def test_gate_soft_fazhan_tails_and_how_to_view(self):
+        for q in (
+            "想了解召会的发展过程，从倪弟兄那时到现在",
+            "说说召会的发展脉络吧",
+            "我很好奇召会是怎么一步一步发展过来的",
+            "如何看召会在主恢复里的进展",
+            "怎么看召会的进展",
+        ):
+            self.assertIsNotNone(match_advance_question(q), q)
+        for q in (
+            "召会的发展方向是什么？",
+            "怎么才能在生命上有进展？",
+            "如何实行才有进展？",
+        ):
+            self.assertIsNone(match_advance_question(q), q)
+
+    def test_long_colloquial_topic_not_dropped_by_length(self):
+        q = "想请教一下，复兴与基督的来临在倪柝声和李常受的职事里是怎么一步步发展的？"
+        self.assertIsNotNone(match_advance_question(q))
+        self.assertEqual(self._titles(q), ["新的复兴与基督的来临"])
+
+    def test_noise_strip_keeps_every_title(self):
+        """噪声词不能含任何篇题/别名字面（框架处理不改篇题本身；A 先行兜底）。"""
+        from advance.parse import strip_noise
+
+        allowed = {"在神圣历史里神的行动": "神圣历史里神的行动", "生命的认识": "生命的认识"}
+        for e in get_entries():
+            for k in (e["title"], *(e.get("aliases") or [])):
+                self.assertEqual(strip_noise(k), allowed.get(k, k), k)
 
 
 if __name__ == "__main__":
