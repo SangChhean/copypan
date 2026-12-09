@@ -230,6 +230,30 @@ def to_traditional(text: str) -> str:
         return src
 
 
+def to_simplified(text: str) -> str:
+    """繁体 → 简体：OpenCC t2s（失败回退 zhconv zh-hans）。
+    依赖全部缺失或异常时返回原文（不抛错）。
+    """
+    src = text or ""
+    if not src.strip():
+        return src
+    try:
+        try:
+            from opencc import OpenCC
+            cc = OpenCC("t2s")
+            return cc.convert(src)
+        except Exception:
+            try:
+                import zhconv
+                return zhconv.convert(src, "zh-hans")
+            except ImportError:
+                logger.warning("[QA] OpenCC/zhconv 未安装，无法做繁转简")
+                return src
+    except Exception as e:
+        logger.error("[QA] 繁转简失败: %s", e, exc_info=True)
+        return src
+
+
 def translate_answer_to_traditional(answer: str) -> str:
     """Step4 答案简体 → 台湾繁体。"""
     return to_traditional(answer)
