@@ -1383,10 +1383,11 @@ async function submit() {
     }
   }
 
+  // 声明在 try 之外，catch 中据此判断是否已有内容输出
+  let firstTokenReceived = false
+  let oaReceived = false
   try {
     const sendTime = Date.now()
-    let firstTokenReceived = false
-    let oaReceived = false
 
     await navigator.locks.request('qa-stream', async () => {
       // 在 Web Lock 回调内：401 必须抛错而不是挂起，否则锁永不释放（见 authFetch 注释）
@@ -1577,15 +1578,20 @@ async function submit() {
       r.answer = e.message || '今日问答次数已达上限，请明天再来'
       r.loading = false
       r.streaming = false
-    } else if (firstTokenReceived) {
-      // 已有内容输出，连接中断但答案部分可用，保留已有内容
+    } else if (firstTokenReceived || oaReceived) {
+      // 已有内容输出（含已显示的纲目），连接中断：保留已有内容，另行提示失败
       r.found = r.found ?? true
       r.loading = false
       r.streaming = false
+      r.oaPending = false
+      message.warning('请求失败，请稍后重试。')
     } else {
       // 完全没收到任何内容，显示报错
       r.found = false
       r.answer = '请求失败，请稍后重试。'
+      r.loading = false
+      r.streaming = false
+      r.oaPending = false
     }
   } finally {
     stopTypewriter()
