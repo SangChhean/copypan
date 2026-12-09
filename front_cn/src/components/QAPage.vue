@@ -1556,10 +1556,18 @@ async function submit() {
               stopTypewriter()
               const row = assistantRow()
               row.bibleGenerating = false
-              row.answer = '请求失败，请稍后重试。'
-              row.found = false
-              row.loading = false
-              row.streaming = false
+              if (firstTokenReceived || oaReceived) {
+                // 已显示纲目或部分回答：保留内容，只复位状态并提示失败
+                row.loading = false
+                row.streaming = false
+                row.oaPending = false
+                message.warning('请求失败，请稍后重试。')
+              } else {
+                row.answer = '请求失败，请稍后重试。'
+                row.found = false
+                row.loading = false
+                row.streaming = false
+              }
             }
           }
         }
