@@ -69,6 +69,11 @@
                 :key="msg.currentLang"
                 v-html="renderAnswer(displayAnswer(msg))"
               ></div>
+              <!-- 生机关联的进展（混合）：纲目已显示，其余问题仍在生成 -->
+              <div v-if="msg.oaPending && msg.streaming" class="qa-loading qa-loading--after-oa">
+                <a-spin size="small" />
+                <span class="qa-loading-text">{{ assistantLoadingText(msg) }}</span>
+              </div>
 
               <div v-if="displaySources(msg).length" class="qa-sources" :key="'src-' + msg.currentLang">
                 <div class="qa-sources-title">
@@ -644,6 +649,26 @@ function chunkTextForTTS(text, maxLen = 80) {
 }
 
 /** 复制到剪贴板：同步清洗（不经 Polly JSON） */
+/** 复制前去掉答案正文里的书目块（按最早出现的标记切开）；与 front_qa 一致 */
+function cutBibliography(text) {
+  if (!text) return ''
+  let cutAt = -1
+  const consider = (i) => {
+    if (i !== -1 && (cutAt === -1 || i < cutAt)) cutAt = i
+  }
+  consider(text.indexOf('【引用书目】'))
+  consider(text.indexOf('【引用書目】'))
+  consider(text.indexOf('[References]'))
+  const m = /(?:^|\n)References\b/.exec(text)
+  if (m) {
+    let i = m.index
+    if (text[i] === '\n') i += 1
+    consider(i)
+  }
+  if (cutAt === -1) return text
+  return text.slice(0, cutAt).replace(/[ \t\r\n]+$/, '')
+}
+
 function stripAnswerPlain(text) {
   if (!text) return ''
   return text
@@ -1322,6 +1347,9 @@ async function submit() {
     currentLang: 'zh',
     translating: false,
     hasVerseData: false,
+    /** 生机关联的进展：命中的文章标题；oaPending=纲目已显示、其余问题尚未开始输出 */
+    oaTitles: null,
+    oaPending: false,
   }
   messages.value.push(assistantMsg)
 
@@ -1358,6 +1386,7 @@ async function submit() {
   try {
     const sendTime = Date.now()
     let firstTokenReceived = false
+    let oaReceived = false
 
     await navigator.locks.request('qa-stream', async () => {
       // 在 Web Lock 回调内：401 必须抛错而不是挂起，否则锁永不释放（见 authFetch 注释）
@@ -1418,7 +1447,18 @@ async function submit() {
             } catch {
               continue
             }
-            if (chunk.type === 'verse_data') {
+            if (chunk.type === 'organic_advance') {
+              // 生机关联的进展（混合问题）：纲目整段直接显示，后续 token 由打字机追加在其后
+              const row = assistantRow()
+              if (row) {
+                oaReceived = true
+                row.answer = chunk.text || ''
+                row.oaTitles = chunk.titles || []
+                row.oaPending = true
+                row.loading = false
+                await scrollToMessageTop(assistantMsg.id - 1)
+              }
+            } else if (chunk.type === 'verse_data') {
               const idx = messages.value.findIndex((m) => m.id === assistantMsg.id)
               if (idx !== -1) {
                 const d = chunk.data
@@ -1442,9 +1482,10 @@ async function submit() {
                 const row = assistantRow()
                 if (row) {
                   row.elapsed = ((Date.now() - sendTime) / 1000).toFixed(1)
+                  row.oaPending = false
                 }
-                // 经文问答不自动滚动，用户可能正在阅读经文区块
-                if (row?.intent !== 'bible') {
+                // 经文问答不自动滚动，用户可能正在阅读经文区块；已显示纲目时也不再跳回顶部
+                if (row?.intent !== 'bible' && !oaReceived) {
                   await scrollToMessageTop(assistantMsg.id - 1)
                 }
               }
@@ -1489,9 +1530,14 @@ async function submit() {
               stopTypewriter()
               const row = assistantRow()
               row.found = chunk.found ?? true
-              if (!row.answer) {
+              if (chunk.intent === 'organic_advance_mixed') {
+                // 混合问题：以后端拼好的「纲目 + 分隔段 + 回答」为准
+                row.answer = chunk.answer || row.answer
+              } else if (!row.answer) {
                 row.answer = chunk.answer || ''
               }
+              if (chunk.oa_titles) row.oaTitles = chunk.oa_titles
+              row.oaPending = false
               row.sources = chunk.sources || []
               row.concepts = chunk.concepts || []
               row.cache_hit = chunk.cache_hit ?? false
@@ -1592,7 +1638,7 @@ async function copyAnswer(msg) {
   try {
     const rawAnswer = displayAnswer(msg)
     const srcs = displaySources(msg)
-    const cleanAnswer = stripAnswerPlain(rawAnswer || '')
+    const cleanAnswer = stripAnswerPlain(cutBibliography(rawAnswer || ''))
     const sourcesHeader = msg.currentLang === 'en' ? 'References' : '【引用书目】'
     const sourcesText = srcs && srcs.length
       ? `\n\n${sourcesHeader}\n` + srcs.join('\n')
@@ -1795,6 +1841,26 @@ async function scrollToMessageTop(messageId) {
   margin: 0 0 12px 0;
   color: var(--color-text);
   line-height: 1.4;
+}
+/* 生机关联的进展：### 文章标题、--- 分隔线 */
+.qa-answer-body :deep(h3) {
+  font-size: 1.05em;
+  font-weight: 700;
+  margin: 20px 0 12px 0;
+  color: var(--color-text);
+  line-height: 1.4;
+}
+.qa-answer-body :deep(h3:first-child) {
+  margin-top: 0;
+}
+.qa-answer-body :deep(hr) {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: 20px 0;
+}
+.qa-loading--after-oa {
+  margin-top: 4px;
+  margin-bottom: 12px;
 }
 .qa-answer-body :deep(p) {
   margin: 0 0 12px 0;

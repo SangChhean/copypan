@@ -115,6 +115,11 @@
                 :key="msg.currentLang"
                 v-html="renderAnswer(displayAnswer(msg))"
               ></div>
+              <!-- 生机关联的进展（混合）：纲目已显示，其余问题仍在生成 -->
+              <div v-if="msg.oaPending && msg.streaming" class="qa-loading qa-loading--after-oa">
+                <a-spin size="small" />
+                <span class="qa-loading-text">{{ assistantLoadingText(msg) }}</span>
+              </div>
 
               <div v-if="displaySources(msg).length" class="qa-sources" :key="'src-' + msg.currentLang">
                 <div class="qa-sources-title">
@@ -1401,6 +1406,9 @@ async function submit() {
     sentQuestion: q,
     sentHistory: [],
     userMsgId: userMsg.id,
+    /** 生机关联的进展：命中的文章标题；oaPending=纲目已显示、其余问题尚未开始输出 */
+    oaTitles: null,
+    oaPending: false,
   }
   messages.value.push(assistantMsg)
 
@@ -1472,6 +1480,8 @@ async function retrySubmit(msg) {
   msg.translatedAnswers = { zh_tw: null, en: null }
   msg.currentLang = 'zh'
   msg.translating = false
+  msg.oaTitles = null
+  msg.oaPending = false
   loading.value = true
   await runQaStream({
     assistantMsg: msg,
@@ -1489,6 +1499,8 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
   }
 
   let firstTokenReceived = false
+  /** 已收到「生机关联的进展」纲目（视同已有部分内容） */
+  let oaReceived = false
   let recordHistory = false
   let authDropped = false
   let failureMarked = false
@@ -1504,6 +1516,7 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
     row.bibleGenerating = false
     row.loading = false
     row.streaming = false
+    row.oaPending = false
     if (!partial) row.answer = ''
   }
 
@@ -1565,7 +1578,18 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
             } catch {
               continue
             }
-            if (chunk.type === 'verse_data') {
+            if (chunk.type === 'organic_advance') {
+              // 生机关联的进展（混合问题）：纲目整段直接显示，后续 token 由打字机追加在其后
+              const row = assistantRow()
+              if (row) {
+                oaReceived = true
+                row.answer = chunk.text || ''
+                row.oaTitles = chunk.titles || []
+                row.oaPending = true
+                row.loading = false
+                await scrollToMessageTop(assistantMsg.id - 1)
+              }
+            } else if (chunk.type === 'verse_data') {
               const idx = messages.value.findIndex((m) => m.id === assistantMsg.id)
               if (idx !== -1) {
                 const d = chunk.data
@@ -1589,9 +1613,10 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
                 const row = assistantRow()
                 if (row) {
                   row.elapsed = ((Date.now() - sendTime) / 1000).toFixed(1)
+                  row.oaPending = false
                 }
-                // 经文问答不自动滚动，用户可能正在阅读经文区块
-                if (row?.intent !== 'bible') {
+                // 经文问答不自动滚动，用户可能正在阅读经文区块；已显示纲目时也不再跳回顶部
+                if (row?.intent !== 'bible' && !oaReceived) {
                   await scrollToMessageTop(assistantMsg.id - 1)
                 }
               }
@@ -1641,9 +1666,14 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
               row.requestFailed = false
               row.interrupted = false
               row.found = chunk.found ?? true
-              if (!row.answer) {
+              if (chunk.intent === 'organic_advance_mixed') {
+                // 混合问题：以后端拼好的「纲目 + 分隔段 + 回答」为准
+                row.answer = chunk.answer || row.answer
+              } else if (!row.answer) {
                 row.answer = chunk.answer || ''
               }
+              if (chunk.oa_titles) row.oaTitles = chunk.oa_titles
+              row.oaPending = false
               row.sources = chunk.sources || []
               row.concepts = chunk.concepts || []
               row.cache_hit = chunk.cache_hit ?? false
@@ -1657,18 +1687,22 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
               row.streaming = false
               row.bibleGenerating = false
               incrementDailyUsageLocal()
-              if (row.detectedLang && row.detectedLang !== 'zh') {
+              // 生机关联的进展 + 英文提问：纲目保持简体中文，不自动切 EN（用户可手动切）；繁体照常自动切换
+              const isOa =
+                chunk.intent === 'organic_advance' || chunk.intent === 'organic_advance_mixed'
+              const skipAutoLang = isOa && row.detectedLang === 'en'
+              if (row.detectedLang && row.detectedLang !== 'zh' && !skipAutoLang) {
                 await switchLang(row, row.detectedLang)
               }
             } else if (chunk.type === 'error') {
-              markFailure(firstTokenReceived)
+              markFailure(firstTokenReceived || oaReceived)
             }
           }
         }
       }
     })
     if (!turnDone && !failureMarked) {
-      markFailure(firstTokenReceived)
+      markFailure(firstTokenReceived || oaReceived)
     }
   } catch (e) {
     if (e instanceof AuthExpiredError) {
@@ -1693,7 +1727,7 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
       }
       recordHistory = true
     } else {
-      markFailure(firstTokenReceived)
+      markFailure(firstTokenReceived || oaReceived)
     }
   } finally {
     stopTypewriter()
@@ -2020,6 +2054,26 @@ async function scrollToMessageTop(messageId) {
   margin: 0 0 12px 0;
   color: var(--color-text);
   line-height: 1.4;
+}
+/* 生机关联的进展：### 文章标题、--- 分隔线 */
+.qa-answer-body :deep(h3) {
+  font-size: 1.05em;
+  font-weight: 700;
+  margin: 20px 0 12px 0;
+  color: var(--color-text);
+  line-height: 1.4;
+}
+.qa-answer-body :deep(h3:first-child) {
+  margin-top: 0;
+}
+.qa-answer-body :deep(hr) {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: 20px 0;
+}
+.qa-loading--after-oa {
+  margin-top: 4px;
+  margin-bottom: 12px;
 }
 .qa-answer-body :deep(p) {
   margin: 0 0 12px 0;
