@@ -21,6 +21,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+from back_qa.qa import organic_advance
 from back_qa.qa.dependencies import get_redis_client
 
 logger = logging.getLogger("qa")
@@ -271,6 +272,18 @@ def _write_cache(redis_client, key: str, value: dict) -> None:
 
 _MONITOR_KEY = os.getenv("QA_MONITOR_KEY", "qa:monitor:records")
 _MONITOR_MAX = 5000  # 最多保留最近 N 条
+
+
+def _oa_monitor_fields(record: dict, oa_monitor: dict | None) -> dict:
+    """混合问题（生机关联的进展 + 剩余问题）时，把识别信息并入剩余问题的监控记录；费用相加。"""
+    if not oa_monitor:
+        return record
+    record.update(oa_monitor)
+    if "total_cost_usd" in record:
+        record["total_cost_usd"] = round(
+            float(record.get("total_cost_usd") or 0) + float(oa_monitor.get("oa_cost") or 0), 4
+        )
+    return record
 
 
 def _write_monitor(redis_client, record: dict) -> None:
@@ -1200,6 +1213,56 @@ async def _step4(
     return raw.strip(), sources, cost
 
 
+# ---------------------------------------------------------------------------
+# 生机关联的进展（organic_advance）
+# ---------------------------------------------------------------------------
+
+OA_INTENT = "organic_advance"
+OA_INTENT_MIXED = "organic_advance_mixed"
+# 混合问题：纲目之后、剩余问题回答之前的结果字段（ctx / early 中携带）
+_OA_KEYS = ("oa_prefix", "oa_sep", "oa_titles", "oa_cost", "oa_remaining", "oa_monitor")
+
+
+def _organic_enabled() -> bool:
+    return os.environ.get("QA_ORGANIC_ENABLED", "1") != "0"
+
+
+def _oa_separator(remaining: str, lang: str, traditional: bool) -> str:
+    if lang == "en":
+        return f"\n\n---\n\n**Regarding: {remaining}**\n\n"
+    sep = f"\n\n---\n\n**关于“{remaining}”：**\n\n"
+    if traditional:
+        from back_qa.qa.translation_service import to_traditional
+
+        sep = to_traditional(sep)
+    return sep
+
+
+def _oa_info(src: dict | None) -> dict | None:
+    """从 ctx / early 中取出混合问题的识别信息；非混合返回 None。"""
+    if not src or not src.get("oa_prefix"):
+        return None
+    return {k: src.get(k) for k in _OA_KEYS}
+
+
+def _oa_combine(info: dict, answer: str) -> str:
+    return f"{info['oa_prefix']}{info['oa_sep']}{answer or ''}"
+
+
+async def _cancel_task(task: "asyncio.Task | None") -> None:
+    if task is None or task.done():
+        if task is not None and task.done() and not task.cancelled():
+            task.exception()  # 取走异常，避免 "Task exception was never retrieved"
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        pass
+
+
 async def _run_pipeline_until_step4(
     question: str,
     skip_cache: bool,
@@ -1208,10 +1271,16 @@ async def _run_pipeline_until_step4(
     history: list[dict],
     debug: bool,
     debug_params: dict | None,
+    skip_organic: bool = False,
+    oa_monitor: dict | None = None,
 ) -> tuple[dict | None, dict | None]:
     """
     缓存检查、定向/Step1-2-3、Firewall await，直到 Step4 之前。
     返回 (early_result, ctx)：early 非空则直接作为最终响应；ctx 非空则进入 Step4。
+
+    skip_organic：处理混合问题的剩余问题时为 True，不再做「生机关联的进展」识别。
+    oa_monitor：混合问题时由外层传入，并入本次（剩余问题）写入的监控记录。
+    混合问题时，返回的 early / ctx 额外携带 _OA_KEYS 各字段，由 run_pipeline / stream_query 拼接。
     """
     start = time.monotonic()
 
@@ -1228,12 +1297,12 @@ async def _run_pipeline_until_step4(
             logger.info("[QA] 缓存命中 request_id=%s", request_id)
             cached["cache_hit"] = True
             cached["request_id"] = request_id
-            _write_monitor(redis_client, {
+            _write_monitor(redis_client, _oa_monitor_fields({
                 "request_id": request_id,
                 "question": question,
                 "cache_hit": True,
                 "found": cached.get("found", False),
-            })
+            }, oa_monitor))
             return cached, None
 
     _bm25_top_k = BM25_TOP_K
@@ -1248,10 +1317,89 @@ async def _run_pipeline_until_step4(
 
     total_cost = 0.0
 
-    if os.environ.get("QA_SKIP_TARGETED") == "1":
-        precheck_targeted = None
+    skip_targeted = os.environ.get("QA_SKIP_TARGETED") == "1"
+
+    # 生机关联的进展：本地预筛命中词条时，Haiku 判断与 _detect_targeted 并发
+    oa_pre = None
+    if not skip_organic and _organic_enabled():
+        oa_pre = organic_advance.prefilter(question)
+
+    if oa_pre is None:
+        precheck_targeted = None if skip_targeted else await _detect_targeted(question)
     else:
-        precheck_targeted = await _detect_targeted(question)
+        targeted_task = None if skip_targeted else asyncio.create_task(_detect_targeted(question))
+        try:
+            oa = await organic_advance.judge(question, oa_pre, _call_llm)
+        except BaseException:
+            await _cancel_task(targeted_task)
+            raise
+
+        if oa is None:
+            precheck_targeted = await targeted_task if targeted_task is not None else None
+        else:
+            await _cancel_task(targeted_task)
+            oa_cost = _calc_cost(STEP3_MODEL, oa.get("usage"))
+            prefix = organic_advance.format_articles(
+                oa["titles"], oa["traditional"], oa["truncated"]
+            )
+            remaining = (oa.get("remaining") or "").strip()
+
+            if not remaining:
+                elapsed = int((time.monotonic() - start) * 1000)
+                _write_monitor(redis_client, {
+                    "request_id": request_id,
+                    "question": question,
+                    "cache_hit": False,
+                    "found": True,
+                    "intent": OA_INTENT,
+                    "oa_titles": oa["titles"],
+                    "oa_cost": oa_cost,
+                    "total_elapsed_ms": elapsed,
+                    "total_cost_usd": round(oa_cost, 4),
+                })
+                logger.info("[QA] 生机关联的进展 直接输出 titles=%s", oa["titles"])
+                return {
+                    "request_id": request_id,
+                    "answer": prefix,
+                    "sources": [],
+                    "concepts": [],
+                    "found": True,
+                    "cache_hit": False,
+                    "intent": OA_INTENT,
+                    "oa_titles": oa["titles"],
+                    "passages": [],
+                    "total_elapsed_ms": elapsed,
+                    "total_cost_usd": round(oa_cost, 4),
+                }, None
+
+            # 混合问题：剩余问题照常走一遍（不再识别进展），结果由调用方拼接
+            logger.info(
+                "[QA] 生机关联的进展 混合 titles=%s remaining=%s", oa["titles"], remaining[:80]
+            )
+            info = {
+                "oa_prefix": prefix,
+                "oa_sep": _oa_separator(remaining, oa.get("lang", "zh"), oa.get("traditional", False)),
+                "oa_titles": oa["titles"],
+                "oa_cost": oa_cost,
+                "oa_remaining": remaining,
+                "oa_monitor": {
+                    "intent": OA_INTENT_MIXED,
+                    "oa_titles": oa["titles"],
+                    "oa_cost": oa_cost,
+                    "oa_question": question,
+                },
+            }
+            sub_early, sub_ctx = await _run_pipeline_until_step4(
+                remaining, skip_cache, request_id, app, history, debug, debug_params,
+                skip_organic=True, oa_monitor=info["oa_monitor"],
+            )
+            if sub_early is not None:
+                sub_early.update(info)
+                return sub_early, None
+            assert sub_ctx is not None
+            sub_ctx.update(info)
+            sub_ctx["start"] = start  # 耗时从原问题开始计
+            return None, sub_ctx
 
     # 经文查考：直接返回特殊标记，由 stream_query 处理
     if precheck_targeted and precheck_targeted.get("intent") == "bible":
@@ -1346,7 +1494,7 @@ async def _run_pipeline_until_step4(
             except Exception:
                 pass
         elapsed = int((time.monotonic() - start) * 1000)
-        _write_monitor(redis_client, {
+        _write_monitor(redis_client, _oa_monitor_fields({
             "request_id": request_id,
             "question": question,
             "cache_hit": False,
@@ -1354,7 +1502,7 @@ async def _run_pipeline_until_step4(
             "step_fail_stage": "step3",
             "total_elapsed_ms": elapsed,
             "total_cost_usd": round(total_cost, 4),
-        })
+        }, oa_monitor))
         result = {
             "request_id": request_id,
             "answer": "以下内容未能在职事信息中找到相关依据。",
@@ -1460,6 +1608,30 @@ async def run_pipeline(
     early, ctx = await _run_pipeline_until_step4(
         question, skip_cache, request_id, app, history, debug, debug_params
     )
+    info = _oa_info(early if early is not None else ctx)
+    result = await _run_pipeline_rest(early, ctx, request_id, debug)
+    if info is None:
+        return result
+
+    # 混合问题：纲目 + 分隔段 + 剩余问题的答案；其余字段取剩余问题的
+    combined = {k: v for k, v in result.items() if k not in _OA_KEYS}
+    combined["answer"] = _oa_combine(info, result.get("answer", ""))
+    combined["intent"] = OA_INTENT_MIXED
+    combined["found"] = True  # 纲目已找到；剩余问题即使「未找到」，也不能让前端把整段显示成未找到
+    combined["oa_titles"] = info["oa_titles"]
+    combined["total_cost_usd"] = round(
+        float(result.get("total_cost_usd") or 0) + float(info["oa_cost"] or 0), 4
+    )
+    return combined
+
+
+async def _run_pipeline_rest(
+    early: dict | None,
+    ctx: dict | None,
+    request_id: str,
+    debug: bool,
+) -> dict:
+    """run_pipeline 在 _run_pipeline_until_step4 之后的部分（提前返回 / 经文 / Step4）。"""
     if early is not None:
         return early
     assert ctx is not None
@@ -1479,6 +1651,17 @@ async def run_pipeline(
                 data = ev.get("data") or {}
                 if isinstance(data, dict):
                     bibliography = list(data.get("bibliography", []) or [])
+
+        if ctx.get("oa_monitor"):
+            # 经文路径原本不写监控；混合问题时补一条，便于统计「生机关联的进展」次数
+            _write_monitor(get_redis_client(), _oa_monitor_fields({
+                "request_id": request_id,
+                "question": ctx["question"],
+                "cache_hit": False,
+                "found": True,
+                "total_elapsed_ms": 0,
+                "total_cost_usd": 0.0,
+            }, ctx["oa_monitor"]))
 
         return {
             "request_id": request_id,
@@ -1563,14 +1746,14 @@ async def run_pipeline(
 
     if not debug:
         _write_cache(redis_client, cache_key, result)
-    _write_monitor(redis_client, {
+    _write_monitor(redis_client, _oa_monitor_fields({
         "request_id": request_id,
         "question": question,
         "cache_hit": False,
         "found": True,
         "total_elapsed_ms": elapsed,
         "total_cost_usd": round(total_cost, 4),
-    })
+    }, ctx.get("oa_monitor")))
 
     return result
 
@@ -1700,9 +1883,30 @@ async def stream_query(
         question, skip_cache, request_id, app, history, debug, debug_params
     )
     stream_cache_key = _make_cache_key(question, history)
+    # 混合问题（生机关联的进展 + 剩余问题）：先推纲目，再推剩余问题的事件，done 中拼接
+    oa = _oa_info(early if early is not None else ctx)
+    if oa is not None:
+        yield {
+            "type": "organic_advance",
+            "text": oa["oa_prefix"] + oa["oa_sep"],
+            "titles": oa["oa_titles"],
+        }
+
+    def _oa_done(done: dict) -> dict:
+        """混合问题时改写最后的 done：answer 拼接纲目、费用相加、intent。
+        cache_key 用原问题的键（前端据此缓存繁体/英文译文，避免与单问剩余问题的译文串用）。"""
+        if oa is None:
+            return done
+        done["answer"] = _oa_combine(oa, done.get("answer", ""))
+        done["cost"] = round(float(done.get("cost") or 0) + float(oa["oa_cost"] or 0), 6)
+        done["intent"] = OA_INTENT_MIXED
+        done["oa_titles"] = oa["oa_titles"]
+        done["found"] = True  # 纲目已找到；剩余问题即使「未找到」，也不能让前端把整段显示成未找到
+        done["cache_key"] = stream_cache_key
+        return done
 
     if early is not None:
-        yield {
+        done = {
             "type": "done",
             "answer": early.get("answer", ""),
             "sources": early.get("sources", []),
@@ -1714,6 +1918,10 @@ async def stream_query(
             "request_id": early.get("request_id", request_id),
             "cache_key": stream_cache_key,
         }
+        if early.get("intent") == OA_INTENT:
+            done["intent"] = OA_INTENT
+            done["oa_titles"] = early.get("oa_titles", [])
+        yield _oa_done(done)
         return
 
     if ctx and ctx.get("intent") == "bible":
@@ -1729,10 +1937,15 @@ async def stream_query(
         # 推送 verse_data（单节对象 或 {{verses, query_type}}）
         yield {"type": "verse_data", "data": sse_payload}
         total_cost = float(ctx.get("total_cost", 0))  # Step0 Haiku 成本
+        # 经文缓存按本次实际查考的问题写入（混合问题时为剩余问题，与原问题不同）
+        bible_cache_key = _make_cache_key(ctx["question"], history)
+        bible_text = ""  # 仅混合问题时用于 done 拼接
         # 推送职事信息流
         async for ev in run_bible_pipeline(verse_obj, ctx["question"], ctx.get("history", [])):
             event_type = ev.get("event")
             if event_type == "token":
+                if oa is not None:
+                    bible_text += str(ev.get("data", ""))
                 yield {"type": "token", "text": ev.get("data", "")}
             elif event_type == "done":
                 done_data = ev.get("data", {})
@@ -1749,11 +1962,21 @@ async def stream_query(
                         "total_cost_usd": 0.0,
                         "passages": passages_for_cache,
                     }
-                    _write_cache(redis_client, stream_cache_key, bible_cache_doc)
+                    _write_cache(redis_client, bible_cache_key, bible_cache_doc)
                 pipeline_cost = done_data.get("cost", 0) or 0
                 total_cost += pipeline_cost
                 elapsed_ms = int((time.time() - bible_start) * 1000)
-                yield {
+                if ctx.get("oa_monitor"):
+                    # 经文路径原本不写监控；混合问题时补一条，便于统计「生机关联的进展」次数
+                    _write_monitor(redis_client, _oa_monitor_fields({
+                        "request_id": request_id,
+                        "question": ctx["question"],
+                        "cache_hit": False,
+                        "found": True,
+                        "total_elapsed_ms": elapsed_ms,
+                        "total_cost_usd": round(total_cost, 4),
+                    }, ctx["oa_monitor"]))
+                done = {
                     "type": "done",
                     "answer": "",
                     "sources": done_data.get("bibliography", []),
@@ -1765,6 +1988,9 @@ async def stream_query(
                     "elapsed_ms": elapsed_ms,
                     "cost": round(total_cost, 6),
                 }
+                if oa is not None:
+                    done["answer"] = bible_text
+                yield _oa_done(done)
             elif event_type == "error":
                 yield {"type": "error", "text": ev.get("data", "经文问答出错")}
         return
@@ -1868,16 +2094,16 @@ async def stream_query(
 
     if not debug:
         _write_cache(redis_client, cache_key, result)
-    _write_monitor(redis_client, {
+    _write_monitor(redis_client, _oa_monitor_fields({
         "request_id": request_id,
         "question": q,
         "cache_hit": False,
         "found": True,
         "total_elapsed_ms": elapsed,
         "total_cost_usd": round(total_cost, 4),
-    })
+    }, ctx.get("oa_monitor")))
 
-    yield {
+    yield _oa_done({
         "type": "done",
         "answer": answer,
         "sources": sources,
@@ -1888,4 +2114,4 @@ async def stream_query(
         "cost": round(total_cost, 4),
         "request_id": request_id,
         "cache_key": cache_key,
-    }
+    })

@@ -606,10 +606,16 @@ async def stats(_: bool = Depends(verify_admin_access)):
     step_fail = [rec for rec in found_non_cache if not rec.get("found")]
 
     total_cost = sum(rec.get("total_cost_usd", 0) for rec in found_non_cache)
+    # 平均耗时不计「生机关联的进展」纯直接输出（无检索/生成，耗时近 0）
+    elapsed_recs = [rec for rec in found_non_cache if rec.get("intent") != "organic_advance"]
     avg_elapsed = (
-        sum(rec.get("total_elapsed_ms", 0) for rec in found_non_cache) / len(found_non_cache)
-        if found_non_cache
+        sum(rec.get("total_elapsed_ms", 0) for rec in elapsed_recs) / len(elapsed_recs)
+        if elapsed_recs
         else 0
+    )
+    organic_advance_count = sum(
+        1 for rec in records
+        if rec.get("intent") in ("organic_advance", "organic_advance_mixed")
     )
 
     return {
@@ -618,6 +624,7 @@ async def stats(_: bool = Depends(verify_admin_access)):
         "found_rate_new": round(found_count / len(found_non_cache), 4) if found_non_cache else 0,
         "total_cost_usd": round(total_cost, 4),
         "avg_elapsed_ms": round(avg_elapsed),
+        "organic_advance_count": organic_advance_count,
         "step_fail_records": step_fail[-20:],  # 最近 20 条未找到记录
     }
 
