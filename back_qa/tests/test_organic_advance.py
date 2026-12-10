@@ -68,9 +68,9 @@ def _reply(is_prog: bool, titles: list[str], remaining: str = "") -> str:
 
 class DataLoadingTest(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(oa.ENTRIES), 139)
+        self.assertEqual(len(oa.ENTRIES), 143)
         self.assertEqual(len({e["title"] for e in oa.ENTRIES}), 83)
-        self.assertEqual(len({e["name"] for e in oa.ENTRIES}), 139)
+        self.assertEqual(len({e["name"] for e in oa.ENTRIES}), 143)
         self.assertEqual(len(oa.ALL_TITLES), 83)
 
     def test_each_name_one_title(self):
@@ -220,6 +220,47 @@ class PrefilterTermExcludeTest(unittest.TestCase):
         self.assertIn("职事", oa._TERM_EXCLUDE_NORM)
         self.assertIn("信", oa._TERM_EXCLUDE_NORM)
         self.assertIn("约", oa._TERM_EXCLUDE_NORM)
+
+
+class PrefilterRecoveryTest(unittest.TestCase):
+    """「在主恢复中」只是说范围，不算命中「主的恢复」；问主的恢复本身照样命中。"""
+
+    def test_in_recovery_not_hit(self):
+        for q in ("神的经纶在主恢复中的进展", "神的经纶在主的恢复中如何发展？", "神的经纶在恢复中的进展"):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertEqual([g["term"] for g in pre["groups"]], ["神的经纶"])
+
+    def test_recovery_itself_hits(self):
+        for q in ("主恢复的进展", "主的恢复的进展", "恢复的进展"):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertIsNotNone(pre)
+                self.assertEqual(pre["groups"][0]["default"], ["主的恢复"])
+
+    def test_way_of_recovery_longer_term(self):
+        pre = oa.prefilter("主恢复的道路的进展")
+        self.assertEqual(pre["groups"][0]["default"], ["主恢复的道路"])
+        self.assertEqual(len(pre["groups"]), 1)
+
+
+class PrefilterNewTermsTest(unittest.TestCase):
+    def test_new_terms(self):
+        for q, title in (
+            ("时代的异象的进展", "时代的职事"),
+            ("信心的进展", "信"),
+            ("信仰在职事中的进展", "信"),
+        ):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertIsNotNone(pre)
+                self.assertEqual([g["default"] for g in pre["groups"]], [[title]])
+
+    def test_xin_exclusions_unchanged(self):
+        for q in ("信息的进展", "相信的进展", "信徒的进展"):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertTrue(pre is None or "信" not in _titles(pre), pre)
 
 
 class PrefilterNormalizeTest(unittest.TestCase):
