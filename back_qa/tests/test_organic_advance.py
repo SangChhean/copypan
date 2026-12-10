@@ -29,6 +29,18 @@ def _titles(pre: dict) -> list[str]:
     return [c["title"] for c in pre["candidates"]]
 
 
+def _defaults(pre: dict) -> list[str]:
+    """各组默认文章（按组的先后）。"""
+    return [t for g in pre["groups"] for t in g["default"]]
+
+
+def _group(pre: dict, term: str) -> dict:
+    for g in pre["groups"]:
+        if g["term"] == term:
+            return g
+    raise AssertionError(f"没有词条组「{term}」：{[g['term'] for g in pre['groups']]}")
+
+
 class FakeLLM:
     """记录调用参数；返回预设文本，或抛出预设异常。"""
 
@@ -56,13 +68,24 @@ def _reply(is_prog: bool, titles: list[str], remaining: str = "") -> str:
 
 class DataLoadingTest(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(oa.ENTRIES), 88)
+        self.assertEqual(len(oa.ENTRIES), 139)
         self.assertEqual(len({e["title"] for e in oa.ENTRIES}), 83)
-        self.assertEqual(len({e["name"] for e in oa.ENTRIES}), 87)
+        self.assertEqual(len({e["name"] for e in oa.ENTRIES}), 139)
         self.assertEqual(len(oa.ALL_TITLES), 83)
 
-    def test_bible_two_articles(self):
-        self.assertEqual(oa.NAME_TITLES["圣经"], BIBLE_TITLES)
+    def test_each_name_one_title(self):
+        for name, titles in oa.NAME_TITLES.items():
+            self.assertEqual(len(titles), 1, name)
+
+    def test_bible_one_article(self):
+        self.assertEqual(oa.NAME_TITLES["圣经"], ["圣经—神的话"])
+        self.assertEqual(oa.TITLE_NAMES["圣经的结晶意义"], ["结晶意义", "圣经的结晶"])
+
+    def test_normalized_names_no_collision(self):
+        # 写法统一后，不同 title 的词条不撞车：任一 normalized name 只对应 1 个 title
+        for norm, titles in oa.NORM_NAME_TITLES.items():
+            self.assertEqual(len(titles), 1, f"{norm} → {titles}")
+        self.assertEqual(sum(len(v) for v in oa.NORM_NAME_TITLES.values()), len(oa.NORM_NAME_TITLES))
 
     def test_data_path_independent_of_cwd(self):
         self.assertTrue(oa.DATA_PATH.is_absolute())
@@ -78,6 +101,20 @@ class ToSimplifiedTest(unittest.TestCase):
         self.assertEqual(to_simplified(None), "")
 
 
+class NormalizeTest(unittest.TestCase):
+    def test_rules(self):
+        self.assertEqual(oa._normalize("基督的身体"), "基督身体")
+        self.assertEqual(oa._normalize("基督之身体"), "基督身体")
+        self.assertEqual(oa._normalize("《神之经纶》"), "神经纶")
+        self.assertEqual(oa._normalize("「神人调和」"), "神人调和")
+        self.assertEqual(oa._normalize("神 的\u3000经纶"), "神经纶")
+        self.assertEqual(oa._normalize("圣经—神的话"), "圣经神话")
+        self.assertEqual(oa._normalize("藉着祂，惟独"), "借着他，唯独")
+        self.assertEqual(oa._normalize("聖經的結晶意義"), "圣经结晶意义")
+        # 句读标点保留
+        self.assertEqual(oa._normalize("生命？经纶！"), "生命？经纶！")
+
+
 class PrefilterTest(unittest.TestCase):
     def test_economy(self):
         pre = oa.prefilter("神的经纶在职事信息中如何发展？")
@@ -87,7 +124,8 @@ class PrefilterTest(unittest.TestCase):
 
     def test_economy_excludes_xin_in_xinxi(self):
         pre = oa.prefilter("神的经纶在职事信息中如何发展？")
-        self.assertEqual(_titles(pre), ["神的经纶"])
+        self.assertEqual(_defaults(pre)[0], "神的经纶")
+        self.assertNotIn("信", _titles(pre))
 
     def test_yue_excluded_in_john(self):
         pre = oa.prefilter("约翰福音的进展")
@@ -99,7 +137,13 @@ class PrefilterTest(unittest.TestCase):
 
     def test_yue_alone_hits(self):
         pre = oa.prefilter("约在职事中的发展")
-        self.assertEqual(_titles(pre), ["约"])
+        self.assertEqual(pre["groups"][0], {"term": "约", "default": ["约"], "related": []})
+
+    def test_single_char_exclude_still_works(self):
+        self.assertIsNone(oa.prefilter("信息的进展"))
+        self.assertIsNone(oa.prefilter("约翰的进展"))
+        pre = oa.prefilter("神的经纶在职事信息中如何发展？")
+        self.assertNotIn("信", [g["term"] for g in pre["groups"]])
 
     def test_excluded_and_standalone_same_char(self):
         # 同一个字一处在排除词内、一处独立出现：独立那处仍命中
@@ -108,14 +152,17 @@ class PrefilterTest(unittest.TestCase):
 
     def test_longest_match_person_of_christ(self):
         pre = oa.prefilter("基督的身位在职事中的进展")
-        self.assertEqual(_titles(pre), ["基督的身位与工作"])
+        self.assertEqual(pre["groups"][0]["default"], ["基督的身位与工作"])
         self.assertNotIn("基督", _titles(pre))
 
     def test_traditional_bible(self):
         pre = oa.prefilter("聖經在職事中的進展")
         self.assertEqual(pre["lang"], "zh")
         self.assertTrue(pre["traditional"])
-        self.assertEqual(_titles(pre), BIBLE_TITLES)
+        g = pre["groups"][0]
+        self.assertEqual(g["term"], "圣经")
+        self.assertEqual(g["default"], ["圣经—神的话"])
+        self.assertIn("圣经的结晶意义", g["related"])
 
     def test_two_names_one_article(self):
         pre = oa.prefilter("帐幕和圣殿的进展")
@@ -135,6 +182,134 @@ class PrefilterTest(unittest.TestCase):
         self.assertEqual(pre["lang"], "en")
         self.assertEqual(len(pre["candidates"]), 83)
         self.assertEqual(len(set(_titles(pre))), 83)
+        self.assertNotIn("groups", pre)
+
+    def test_candidates_union_of_groups(self):
+        pre = oa.prefilter("生命和神的经纶在职事中的进展")
+        union: list[str] = []
+        for g in pre["groups"]:
+            for t in g["default"] + g["related"]:
+                if t not in union:
+                    union.append(t)
+        self.assertEqual(_titles(pre), union)
+        self.assertEqual([g["term"] for g in pre["groups"]][:2], ["生命", "神的经纶"])
+
+    def test_ling_alone_no_hit(self):
+        # 不加单字「灵」
+        self.assertIsNone(oa.prefilter("灵的进展"))
+
+
+class PrefilterTermExcludeTest(unittest.TestCase):
+    """「在职事中」「职事信息中」不算命中「职事」；问职事本身照样命中。"""
+
+    def test_in_ministry_not_hit(self):
+        for q in ("神的经纶在职事中如何发展？", "神的经纶在职事信息中如何发展？"):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertEqual([g["term"] for g in pre["groups"]], ["神的经纶"])
+                self.assertNotIn("新约的职事", _titles(pre))
+
+    def test_ministry_itself_hits(self):
+        for q in ("职事的进展", "新约职事的进展"):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertIsNotNone(pre)
+                self.assertEqual(pre["groups"][0]["default"], ["新约的职事"])
+
+    def test_exclude_words_normalized(self):
+        self.assertIn("职事", oa._TERM_EXCLUDE_NORM)
+        self.assertIn("信", oa._TERM_EXCLUDE_NORM)
+        self.assertIn("约", oa._TERM_EXCLUDE_NORM)
+
+
+class PrefilterNormalizeTest(unittest.TestCase):
+    """写法统一：问题里的写法与词条不同，仍命中默认文章。"""
+
+    CASES = [
+        ("神命定之路的进展", "神命定的路"),
+        ("基督身体的进展", "基督生机的身体"),
+        ("《神之经纶》的进展", "神的经纶"),
+        ("「神人调和」的脉络", "神人调和"),
+        ("神 的 经纶", "神的经纶"),
+        ("聖經的結晶意義的進展", "圣经的结晶意义"),
+        ("传福音的进展", "传扬福音"),
+        ("经纶的进展", "神的经纶"),
+        ("神人的生活的进展", "团体神人生活"),
+    ]
+
+    def test_cases(self):
+        for q, title in self.CASES:
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertIsNotNone(pre)
+                self.assertEqual(pre["groups"][0]["default"], [title])
+
+    def test_eternal_economy(self):
+        pre = oa.prefilter("神永远的经纶的进展")
+        self.assertIn("神的经纶", _titles(pre))
+        self.assertEqual(pre["groups"][0]["default"], ["神的经纶"])
+
+    def test_traditional_crystal_one_group(self):
+        # 同长度词条从左到右占位：「圣经的结晶」先于「结晶意义」，只成一组
+        pre = oa.prefilter("聖經的結晶意義的進展")
+        self.assertTrue(pre["traditional"])
+        self.assertEqual(len(pre["groups"]), 1)
+        self.assertEqual(pre["groups"][0]["term"], "圣经的结晶")
+
+
+class PrefilterGroupsTest(unittest.TestCase):
+    def test_life_default_and_four_related(self):
+        g = _group(oa.prefilter("生命在职事中的进展"), "生命")
+        self.assertEqual(g["default"], ["生命的认识"])
+        self.assertEqual(len(g["related"]), 4)
+        self.assertNotIn("生命的认识", g["related"])
+
+    def test_body_seven_related(self):
+        g = _group(oa.prefilter("身体的进展"), "身体")
+        self.assertEqual(g["default"], ["基督生机的身体"])
+        self.assertEqual(len(g["related"]), oa.MAX_RELATED)
+        self.assertEqual(len(g["related"]), 7)
+
+    def test_christ_too_broad_no_related(self):
+        g = _group(oa.prefilter("基督的进展"), "基督")
+        self.assertEqual(g["default"], ["基督"])
+        self.assertEqual(g["related"], [])
+        # 不加限制时相关文章超过 MAX_RELATED
+        norm = oa._normalize("基督")
+        raw = [t for t in oa.ALL_TITLES if t != "基督" and any(norm in k for k in oa._TITLE_NORM_KEYS[t])]
+        self.assertGreater(len(raw), oa.MAX_RELATED)
+
+    def test_single_char_no_related(self):
+        for q, term in (("信的进展", "信"), ("约在职事中的发展", "约")):
+            with self.subTest(q=q):
+                self.assertEqual(_group(oa.prefilter(q), term)["related"], [])
+
+    def test_groups_in_order_of_appearance(self):
+        pre = oa.prefilter("神的分赐和神的经纶在职事中的进展")
+        terms = [g["term"] for g in pre["groups"]]
+        self.assertLess(terms.index("神的分赐"), terms.index("神的经纶"))
+
+
+class FormatCandidatesTest(unittest.TestCase):
+    def test_grouped(self):
+        pre = oa.prefilter("生命和神的经纶在职事中的进展")
+        self.assertEqual([g["term"] for g in pre["groups"]], ["生命", "神的经纶"])
+        text = oa._format_candidates(pre["candidates"], pre["groups"])
+        g = _group(pre, "生命")
+        expected = "\n".join(
+            ["词条「生命」：", "- 生命的认识（默认）"] + [f"- {t}" for t in g["related"]]
+            + ["", "词条「神的经纶」：", "- 神的经纶（默认）"]
+        )
+        self.assertEqual(text, expected)
+        self.assertEqual(text.count("（默认）"), len(pre["groups"]))
+
+    def test_english_flat(self):
+        pre = oa.prefilter("How did God's economy develop in the ministry?")
+        text = oa._format_candidates(pre["candidates"], pre.get("groups"))
+        self.assertNotIn("词条「", text)
+        self.assertNotIn("（默认）", text)
+        self.assertIn("- 神的经纶（", text)
+        self.assertEqual(len(text.splitlines()), 83)
 
 
 class JudgeTest(unittest.TestCase):
@@ -159,7 +334,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(model, STEP3_MODEL)
         self.assertEqual(temperature, 0)
         self.assertIn(self.q, prompt)
-        self.assertIn("- 神的经纶（神的经纶）", prompt)
+        self.assertIn("词条「神的经纶」：\n- 神的经纶（默认）", prompt)
 
     def test_mixed_remaining(self):
         q = "神的经纶在职事中如何发展？它和神的分赐有什么关系？"
@@ -170,10 +345,10 @@ class JudgeTest(unittest.TestCase):
 
     def test_traditional_flag_passthrough(self):
         q = "聖經在職事中的進展"
-        llm = FakeLLM(_reply(True, BIBLE_TITLES))
+        llm = FakeLLM(_reply(True, ["圣经—神的话"]))
         res = self._run(llm, q, oa.prefilter(q))
         self.assertTrue(res["traditional"])
-        self.assertEqual(res["titles"], BIBLE_TITLES)
+        self.assertEqual(res["titles"], ["圣经—神的话"])
 
     def test_not_progression(self):
         self.assertIsNone(self._run(FakeLLM(_reply(False, []))))
