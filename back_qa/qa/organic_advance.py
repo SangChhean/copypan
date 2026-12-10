@@ -3,7 +3,18 @@
 「生机关联的进展」识别与输出。
 
 资料：back_qa/qa_data/organic_advance.json（list，每条 name=词条、title=文章名、content=整篇纲目）。
-同一 title 可能对应多个 name（如「帐幕」「圣殿」→「帐幕与殿」），同一 name 也可能对应多篇（「圣经」→ 两篇）。
+一个 name 只对应一篇 title；同一 title 可以有多个 name（如「帐幕」「圣殿」→「帐幕与殿」）。
+
+写法统一（_normalize，问题与词条都先这样处理再匹配）：
+  简体化 → 删空格/引号/书名号/括号/破折号/间隔号（句读标点保留）
+  → 之→的、藉→借、惟→唯、祂→他 → 删掉所有「的」。
+  所以「基督的身体」「基督身体」「基督之身体」「《基督的身体》」等同。
+
+默认与相关（仅中文）：
+  命中词条所属的文章 = 默认；
+  命中词条（统一写法后）≥ 2 字时，其他文章的标题或任一词条包含它 → 相关；
+  相关超过 MAX_RELATED 篇说明词条太宽泛，只给默认；单字词条不加相关。
+  prefilter 返回 groups（每个命中词条一组），交给 Haiku 每组最多选一篇。
 
 对外：
 - prefilter(question)                   本地关键词预筛（零成本）
@@ -27,18 +38,42 @@ logger = logging.getLogger("qa")
 DATA_PATH = Path(__file__).resolve().parents[1] / "qa_data" / "organic_advance.json"
 
 MAX_ARTICLES = 3
+MAX_RELATED = 7
 JUDGE_TIMEOUT_S = float(os.environ.get("QA_ORGANIC_JUDGE_TIMEOUT", "8"))
 JUDGE_MAX_TOKENS = 400
 TRUNCATED_NOTE = "（本次最多输出 3 篇，其余词条请分开提问。）"
 
-# 单字词条的排除词：单字落在任一排除词之内时，不算命中该词条
-SINGLE_CHAR_EXCLUDE: dict[str, list[str]] = {
+# 词条的排除词：词条的这一处落在任一排除词之内时，这一处不算命中（排除词同样先统一写法）
+TERM_EXCLUDE: dict[str, list[str]] = {
     "信": ["信息", "相信", "书信", "信徒"],
     "约": ["新约", "旧约", "约翰", "约壹", "约贰", "约叁", "约伯", "约书亚", "约拿", "约珥", "约瑟", "约柜", "约但"],
+    # 「在职事中的进展」「职事信息中」只是说范围，不是问「新约的职事」
+    #（「新约的职事」「时代的职事」是更长的词条，会先占位，不受影响）
+    "职事": ["在职事中", "在职事里", "在职事上", "职事中", "职事里", "职事信息"],
 }
 
 # 中日韩文字（含扩展 A、兼容汉字、假名、谚文）
 _CJK_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]")
+
+
+_STRIP_CHARS = (
+    " \u3000"
+    "「」『』《》〈〉"
+    "\u201c\u201d\u2018\u2019\"'"
+    "（）()【】[]"
+    "\u2014\u2013-\u2010"
+    "\u00b7\u2022\u30fb"
+)
+_STRIP_TABLE = {ord(c): None for c in _STRIP_CHARS}
+_REPLACE_TABLE = {ord("之"): "的", ord("藉"): "借", ord("惟"): "唯", ord("祂"): "他"}
+
+
+def _normalize(s: str) -> str:
+    """写法统一：简体化 → 删符号 → 之/藉/惟/祂 换字 → 删「的」。"""
+    t = to_simplified(s or "")
+    t = t.translate(_STRIP_TABLE)
+    t = t.translate(_REPLACE_TABLE)
+    return t.replace("的", "")
 
 
 # ---------------------------------------------------------------------------
@@ -77,19 +112,43 @@ for _e in ENTRIES:
         _titles.append(_e["title"])
 
 ALL_TITLES: list[str] = list(TITLE_CONTENT.keys())
+
+# 统一写法后的词条 → titles（资料顺序）；→ 第一个原词条（作 group 的 term）
+NORM_NAME_TITLES: dict[str, list[str]] = {}
+NORM_NAME_TERM: dict[str, str] = {}
+for _e in ENTRIES:
+    _n = _normalize(_e["name"])
+    if not _n:
+        continue
+    NORM_NAME_TERM.setdefault(_n, _e["name"])
+    _ts = NORM_NAME_TITLES.setdefault(_n, [])
+    if _e["title"] not in _ts:
+        _ts.append(_e["title"])
+
+# 每篇文章用于找「相关」的统一写法：标题 + 全部词条
+_TITLE_NORM_KEYS: dict[str, list[str]] = {
+    t: [_normalize(t)] + [_normalize(n) for n in TITLE_NAMES.get(t, [])] for t in ALL_TITLES
+}
+
 # 按长度从长到短，长度相同按资料顺序
-_NAMES_BY_LEN: list[str] = sorted(NAME_TITLES.keys(), key=len, reverse=True)
+_NAMES_BY_LEN: list[str] = sorted(NORM_NAME_TITLES.keys(), key=len, reverse=True)
+
+# 排除词表也统一写法
+_TERM_EXCLUDE_NORM: dict[str, list[str]] = {
+    _normalize(k): [_normalize(w) for w in v] for k, v in TERM_EXCLUDE.items()
+}
 
 
-def _in_excluded_word(text: str, pos: int, char: str) -> bool:
-    """text[pos] 这个单字是否落在 SINGLE_CHAR_EXCLUDE[char] 的某个排除词之内。"""
-    for word in SINGLE_CHAR_EXCLUDE.get(char, []):
+def _in_excluded_word(text: str, pos: int, term: str) -> bool:
+    """text[pos:pos+len(term)] 这一处词条是否整个落在 TERM_EXCLUDE[term] 的某个排除词之内。"""
+    end = pos + len(term)
+    for word in _TERM_EXCLUDE_NORM.get(term, []):
         start = 0
         while True:
             w = text.find(word, start)
             if w < 0 or w > pos:
                 break
-            if w <= pos < w + len(word):
+            if w <= pos and end <= w + len(word):
                 return True
             start = w + 1
     return False
@@ -99,6 +158,17 @@ def _candidate(title: str) -> dict:
     return {"title": title, "names": list(TITLE_NAMES.get(title, []))}
 
 
+def _related_titles(norm_term: str, defaults: list[str]) -> list[str]:
+    """标题或任一词条（统一写法后）包含 norm_term 的其他文章；单字或超过 MAX_RELATED 篇 → []。"""
+    if len(norm_term) < 2:
+        return []
+    related = [
+        t for t in ALL_TITLES
+        if t not in defaults and any(norm_term in k for k in _TITLE_NORM_KEYS[t])
+    ]
+    return related if len(related) <= MAX_RELATED else []
+
+
 # ---------------------------------------------------------------------------
 # 1. 预筛
 # ---------------------------------------------------------------------------
@@ -106,47 +176,62 @@ def _candidate(title: str) -> dict:
 def prefilter(question: str) -> dict | None:
     """
     本地预筛：
-    - 无中日韩文字 → 视为英文：{"lang":"en","candidates": 全部文章}
-    - 中文：在简体化的问题中找词条（长词优先，已被覆盖的位置不再匹配短词）；
-      无命中 → None；有 → {"lang":"zh","traditional":bool,"candidates":[...]}
-    candidates 每项为 {"title", "names"}，按 title 去重，保持在问题中出现的先后顺序。
+    - 无中日韩文字 → 视为英文：{"lang":"en","candidates": 全部文章}（不分组）
+    - 中文：在统一写法后的问题中找词条（长词优先，同长度从左到右，已被覆盖的位置不再匹配）；
+      无命中 → None；有 →
+      {"lang":"zh","traditional":bool,
+       "groups":[{"term":原词条,"default":[title],"related":[title,...]}],  # 按在问题中出现的先后
+       "candidates":[{"title","names"}]}                                    # 各组 title 去重合并
     """
     q = question or ""
     if not _CJK_RE.search(q):
         return {"lang": "en", "candidates": [_candidate(t) for t in ALL_TITLES]}
 
-    q_simp = to_simplified(q)
-    covered = [False] * len(q_simp)
-    hits: list[tuple[int, str]] = []  # (位置, name)
-    for name in _NAMES_BY_LEN:
-        start = 0
-        while True:
-            pos = q_simp.find(name, start)
-            if pos < 0:
-                break
-            end = pos + len(name)
-            if len(name) == 1 and _in_excluded_word(q_simp, pos, name):
-                start = pos + 1
+    q_norm = _normalize(q)
+    covered = [False] * len(q_norm)
+    hits: list[tuple[int, str]] = []  # (位置, 统一写法后的词条)
+    # 长词优先；同样长度的词条按在问题中的位置从左到右占位
+    #（如「圣经结晶意义」：「圣经结晶」在左，先于「结晶意义」）
+    for length in sorted({len(n) for n in _NAMES_BY_LEN}, reverse=True):
+        found: list[tuple[int, str]] = []
+        for name in _NAMES_BY_LEN:
+            if len(name) != length:
                 continue
+            start = 0
+            while True:
+                pos = q_norm.find(name, start)
+                if pos < 0:
+                    break
+                start = pos + 1
+                if _in_excluded_word(q_norm, pos, name):
+                    continue
+                found.append((pos, name))
+        found.sort(key=lambda h: h[0])  # sort 稳定：同一位置仍按资料顺序
+        for pos, name in found:
+            end = pos + len(name)
             if not any(covered[pos:end]):
                 for i in range(pos, end):
                     covered[i] = True
                 hits.append((pos, name))
-            start = pos + 1
 
     if not hits:
         return None
 
     hits.sort(key=lambda h: h[0])
+    groups: list[dict] = []
     titles: list[str] = []
-    for _pos, name in hits:
-        for t in NAME_TITLES.get(name, []):
+    for _pos, norm in hits:
+        defaults = list(NORM_NAME_TITLES[norm])
+        related = _related_titles(norm, defaults)
+        groups.append({"term": NORM_NAME_TERM[norm], "default": defaults, "related": related})
+        for t in defaults + related:
             if t not in titles:
                 titles.append(t)
 
     return {
         "lang": "zh",
-        "traditional": q != q_simp,
+        "traditional": q != to_simplified(q),
+        "groups": groups,
         "candidates": [_candidate(t) for t in titles],
     }
 
@@ -158,7 +243,16 @@ def prefilter(question: str) -> dict | None:
 CallLLM = Callable[..., Awaitable[tuple[str, Any]]]
 
 
-def _format_candidates(candidates: list[dict]) -> str:
+def _format_candidates(candidates: list[dict], groups: list[dict] | None = None) -> str:
+    """中文有 groups 时按词条分组列出（默认篇标「（默认）」）；否则逐篇列出 title（词条）。"""
+    if groups:
+        blocks = []
+        for g in groups:
+            lines = [f"词条「{g['term']}」："]
+            lines += [f"- {t}（默认）" for t in g.get("default") or []]
+            lines += [f"- {t}" for t in g.get("related") or []]
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
     lines = []
     for c in candidates:
         names = "、".join(c.get("names") or [])
@@ -182,7 +276,7 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
         allowed = {c["title"] for c in candidates}
 
         prompt = ORGANIC_ADVANCE_DETECTION.format(
-            candidates=_format_candidates(candidates),
+            candidates=_format_candidates(candidates, pre.get("groups")),
             question=question,
         )
         raw, usage = await asyncio.wait_for(
