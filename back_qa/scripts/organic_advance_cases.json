@@ -26,7 +26,8 @@
     {"question": "从倪弟兄到李弟兄，得胜者的看见如何发展？", "titles": ["得胜者"]},
     {"question": "倪文集和李文集对基督的身体的讲法有什么不同？", "titles": ["基督生机的身体"]},
     {"question": "李弟兄晚年讲基督的身体比早期加深了什么？", "titles": ["基督生机的身体"]},
-    {"question": "用三点总结神的经纶的进展", "titles": ["神的经纶"]}
+    {"question": "用三点总结神的经纶的进展", "titles": ["神的经纶"]},
+    {"question": "How did Brother Lee's understanding of the overcomers deepen from his early to late ministry?", "titles": ["得胜者"]}
   ],
   "不应命中": [
     {"question": "什么是神的经纶？"},
@@ -61,7 +62,11 @@
     {"question": "我怎样在生命上有进展？"},
     {"question": "得胜者如何在召会中成长？"},
     {"question": "为什么要研究神的经纶的进展？"},
-    {"question": "不要讲进展，只说神的经纶是什么"}
+    {"question": "不要讲进展，只说神的经纶是什么"},
+    {"question": "What is God's economy?"},
+    {"question": "What is God's economy in the ministry?"},
+    {"question": "How can I be an overcomer?"},
+    {"question": "Where does Witness Lee talk about the Body of Christ?"}
   ],
   "混合": [
     {"question": "神的经纶在职事中如何发展？它和神的分赐有什么关系？", "titles": ["神的经纶"], "remaining_note": "（后半句改写）"},

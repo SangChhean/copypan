@@ -41,6 +41,7 @@ async def main() -> None:
     total_cost = 0.0
     n_ok = 0
     n_scored = 0
+    n_bad_json = 0
     failed: list[str] = []
     wrongly_hit: list[str] = []  # 不应命中却走了纲目（最严重）
     for group, items in cases.items():
@@ -72,9 +73,13 @@ async def main() -> None:
                 if not box:
                     print("  haiku: 调用失败或超时")
                 for text, _u in box:
-                    parsed = _safe_parse_json(text or "") or {}
-                    evidence = parsed.get("progression_evidence")
                     print(f"  haiku raw: {(text or '').strip()[:400]}")
+                    parsed = _safe_parse_json(text or "")
+                    if not parsed:
+                        n_bad_json += 1
+                        print("  haiku 判断: JSON 解析失败")
+                        continue
+                    evidence = parsed.get("progression_evidence")
                     print(f"  haiku 判断: is_progression={parsed.get('is_progression')} titles={parsed.get('titles')}")
                     print(f"  evidence: {evidence!r}")
                     if parsed.get("is_progression") is True:
@@ -113,6 +118,7 @@ async def main() -> None:
     print(f"不应命中却走了纲目（必须为 0）：{len(wrongly_hit)}")
     for line in wrongly_hit:
         print(f"  ✗ {line}")
+    print(f"JSON 解析失败：{n_bad_json}")
     if failed:
         print("全部不符合预期的题目：")
         for line in failed:

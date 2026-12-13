@@ -79,6 +79,16 @@ NEUTRAL: list[str] = [
     "请", "一下", "关于", "对于", "在", "中", "里", "和", "与", "及", "对", "吗", "呢",
 ]
 
+# 英文：只表示范围、人物的词（整词匹配、不区分大小写，先长后短；所有格 's 一并去掉）
+NEUTRAL_EN: list[str] = [
+    "in the ministry", "the ministry", "ministry",
+    "Watchman Nee", "Witness Lee", "Brother Nee", "Brother Lee", "Nee", "Lee",
+    "of", "the", "in", "on", "about", "and", "to", "from", "a", "an", "please", "truth",
+]
+_NEUTRAL_EN_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(w.lower()) for w in sorted(NEUTRAL_EN, key=len, reverse=True)) + r")\b(?:'s\b)?"
+)
+
 # 句读标点（写法统一时保留，判断「有没有剩余文字」时去掉）与空白
 _PUNCT_SPACE_RE = re.compile(r"[，。？！；：、,.?!;:\s]+")
 _YEAR_RE = re.compile(r"\d{2,4}年?")
@@ -97,6 +107,43 @@ _STRIP_CHARS = (
 )
 _STRIP_TABLE = {ord(c): None for c in _STRIP_CHARS}
 _REPLACE_TABLE = {ord("之"): "的", ord("藉"): "借", ord("惟"): "唯", ord("祂"): "他"}
+
+
+def _unify_quotes(s: str) -> str:
+    """
+    双引号 → 「」，单引号 ‘ ’ → 『』（不成对的也换）。
+    问题交给 Haiku 之前先换：Haiku 照抄原话时会把 “ ” 写成 "，使 JSON 损坏。
+    英文的撇号（God’s、overcomers’）不是引号，保留。
+    """
+    s = s or ""
+    out: list[str] = []
+    straight_open = False
+    single_open = False
+    for i, c in enumerate(s):
+        if c == '"':
+            straight_open = not straight_open
+            c = "「" if straight_open else "」"
+        elif c == "\u201c":
+            c = "「"
+        elif c == "\u201d":
+            c = "」"
+        elif c == "\u2018":
+            single_open = True
+            c = "『"
+        elif c == "\u2019":
+            after_latin = i > 0 and s[i - 1].isascii() and s[i - 1].isalnum()
+            before_latin = i + 1 < len(s) and s[i + 1].isascii() and s[i + 1].isalnum()
+            if not after_latin or (single_open and not before_latin):
+                single_open = False
+                c = "』"
+        out.append(c)
+    return "".join(out)
+
+
+def _normalize_en(s: str) -> str:
+    """英文比对用：去引号、统一撇号、小写、合并空白。"""
+    t = re.sub("[「」『』]", "", _unify_quotes(s)).replace("\u2019", "'")
+    return " ".join(t.lower().split())
 
 
 def _normalize(s: str) -> str:
@@ -305,15 +352,22 @@ def _format_candidates(candidates: list[dict], groups: list[dict] | None = None)
 def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     """
     核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
-    - 必须是非空字符串，且出现在用户问题里（中文按统一写法比对，英文按小写、合并空白比对）；
-    - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字。
+    - 必须是非空字符串，且出现在用户问题里（中文按统一写法比对，英文去引号后按小写、合并空白比对）；
+    - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字；
+    - 英文：去掉 NEUTRAL_EN 后必须还有剩余的字母或数字。
     """
     if not isinstance(evidence, str) or not evidence.strip():
         return "没有证据"
 
     if lang == "en":
-        ev = " ".join(evidence.lower().split())
-        return "" if ev in " ".join((question or "").lower().split()) else "证据不在问题里"
+        ev = _normalize_en(evidence)
+        if not ev:
+            return "没有证据"
+        if ev not in _normalize_en(question):
+            return "证据不在问题里"
+        if not re.search(r"[a-z0-9]", _NEUTRAL_EN_RE.sub(" ", ev)):
+            return "证据没有问进展的意思"
+        return ""
 
     ev = _normalize(evidence)
     if not _PUNCT_SPACE_RE.sub("", ev):
@@ -348,7 +402,7 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
 
         prompt = ORGANIC_ADVANCE_DETECTION.format(
             candidates=_format_candidates(candidates, pre.get("groups")),
-            question=question,
+            question=_unify_quotes(question),
         )
         raw, usage = await asyncio.wait_for(
             call_llm(prompt, STEP3_MODEL, 0, JUDGE_MAX_TOKENS),

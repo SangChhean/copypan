@@ -428,12 +428,15 @@ ORGANIC_ADVANCE_DETECTION = """你是一位熟悉倪柝声弟兄与李常受弟�
 6. 问题里有几个不同主题 → 每个主题各选一篇，按它们在问题中出现的先后排列。
    只有被问到「进展」的主题才选文章；问题中其他与进展无关部分里出现的词条（如「身体的一又是什么意思」），
    不选文章，这部分放进 remaining_question。
+   问两者关系、区别的那一部分（如「它和神的分赐有什么关系」），里面出现的词条也不选文章，同样放进 remaining_question。
 7. titles 只能取自上面的候选 title，原样照抄（不要带「（默认）」）。
 8. 如果问题里除了问进展之外，还有与进展无关的其他问题，把这些其他问题改写成一句独立、完整、
    不依赖上下文就能看懂的问题（代词要换回所指的名词），放进 remaining_question，使用与用户提问相同的语言；
    否则 remaining_question 为空字符串。
 9. progression_evidence：从用户问题中逐字摘出表达「问进展」的那部分原话（如「在职事中如何发展」「前后有什么不同」
    「比早期加深了什么」）。必须是问题里连续的一段，照抄原文的字，不能改写、不能用省略号拼接，也不能只是词条本身。
+   必须包含表达进展的那几个词本身（如「进展」「如何发展」「有什么不同」「加深」，英文如 develop、progress、differ、deepen），
+   不能只摘表示范围的部分（如只摘「在职事中」「in the ministry」）。
    摘不出来，就说明不是在问进展。
 10. 不是在问进展时：is_progression 为 false，titles 为空数组，progression_evidence 和 remaining_question 为空字符串。
 
@@ -447,6 +450,7 @@ ORGANIC_ADVANCE_DETECTION = """你是一位熟悉倪柝声弟兄与李常受弟�
 - 「基督的身体在职事中的进展」→ {{"is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}
 - 「圣经在职事中的进展」→ {{"is_progression": true, "titles": ["圣经—神的话"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}
 - 「倪文集和李文集对基督的身体的讲法有什么不同？」→ {{"is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "讲法有什么不同", "remaining_question": ""}}
+- 「神的经纶在职事中如何发展？它和神的分赐有什么关系？」→ {{"is_progression": true, "titles": ["神的经纶"], "progression_evidence": "在职事中如何发展", "remaining_question": "神的经纶和神的分赐有什么关系？"}}
 - 「基督的身体在职事中如何发展？身体的一又是什么意思？」→ {{"is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "在职事中如何发展", "remaining_question": "基督身体的一是什么意思？"}}
 - 「什么是神的经纶？」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
 - 「得胜者」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}

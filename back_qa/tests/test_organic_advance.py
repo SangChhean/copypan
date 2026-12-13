@@ -509,6 +509,57 @@ class EvidenceTest(unittest.TestCase):
         self.assertIsNone(self._judge("What is God's economy?", ["神的经纶"], "develop in the ministry"))
 
 
+    def test_english_scope_only_invalid(self):
+        q = "How did the truth of God's economy develop in the ministry of Brother Lee's?"
+        for ev in ("in the ministry", "The Ministry", "the truth of", "of Brother Lee's"):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), "证据没有问进展的意思")
+                self.assertIsNone(self._judge(q, ["神的经纶"], ev))
+        self.assertIsNotNone(self._judge(q, ["神的经纶"], "develop in the ministry"))
+
+    def test_english_whole_word_only(self):
+        # 「a」「in」「on」等只按整词去掉，不拆开别的词
+        self.assertEqual(oa.check_evidence("What gains and changes?", "gains", "en"), "")
+
+
+class QuotesTest(unittest.TestCase):
+    """问题里的引号先换成「」『』再交给 Haiku，免得照抄时损坏 JSON。"""
+
+    def test_unify_quotes(self):
+        for src, want in (
+            ("“神人”的进展", "「神人」的进展"),
+            ('"神人"和"神人调和"', "「神人」和「神人调和」"),
+            ("‘神人’的进展", "『神人』的进展"),
+            ("“神人的进展", "「神人的进展"),
+            ("神人”的进展", "神人」的进展"),
+            ("神人’的进展", "神人』的进展"),
+            ("God’s economy", "God’s economy"),
+            ("the overcomers’ growth", "the overcomers’ growth"),
+            ("‘God’s economy’", "『God’s economy』"),
+        ):
+            with self.subTest(src=src):
+                self.assertEqual(oa._unify_quotes(src), want)
+
+    def test_question_sent_with_unified_quotes(self):
+        for quoted, want in (("“神人”", "「神人」"), ('"神人"', "「神人」"), ("‘神人’", "『神人』")):
+            q = f"李弟兄晚年对{quoted}的讲法比早期加深了什么？"
+            # Haiku 可能照抄换过的引号、也可能不带引号
+            for ev in (f"晚年对{want}的讲法比早期加深了什么", "晚年对神人的讲法比早期加深了什么", f"晚年对{quoted}的讲法"):
+                with self.subTest(q=q, ev=ev):
+                    llm = FakeLLM(_reply(True, ["神人"], evidence=ev))
+                    res = asyncio.run(oa.judge(q, oa.prefilter(q), llm))
+                    self.assertEqual(res["titles"], ["神人"])
+                    prompt = llm.calls[0][0]
+                    self.assertIn(f"李弟兄晚年对{want}的讲法比早期加深了什么？", prompt)
+                    self.assertNotIn(q, prompt)
+
+    def test_english_quotes_and_apostrophe(self):
+        q = "How did “God’s economy” develop in the ministry?"
+        for ev in ("God's economy develop in the ministry", "「God’s economy」 develop"):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), "")
+
+
 class LiveCasesFileTest(unittest.TestCase):
     """固定测试集文件本身有效（不调用 API）。"""
 
