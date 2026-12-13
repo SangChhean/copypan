@@ -517,6 +517,21 @@ class EvidenceTest(unittest.TestCase):
                 self.assertIsNone(self._judge(q, ["神的经纶"], ev))
         self.assertIsNotNone(self._judge(q, ["神的经纶"], "develop in the ministry"))
 
+    def test_english_non_progression_invalid(self):
+        for q, ev in (
+            ("What is God's economy?", "What is"),
+            ("How can I be an overcomer?", "How can I be"),
+            ("Where does Witness Lee talk about the Body of Christ?", "Where does Witness Lee talk about"),
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), "证据没有问进展的意思")
+
+    def test_english_progression_valid(self):
+        q = "How did Brother Lee's understanding of the overcomers deepen from his early to late ministry?"
+        self.assertEqual(oa.check_evidence(q, "deepen from his early to late ministry", "en"), "")
+        q = "How did God's economy develop in the ministry?"
+        self.assertEqual(oa.check_evidence(q, "develop in the ministry", "en"), "")
+
     def test_english_whole_word_only(self):
         # 「a」「in」「on」等只按整词去掉，不拆开别的词
         self.assertEqual(oa.check_evidence("What gains and changes?", "gains", "en"), "")

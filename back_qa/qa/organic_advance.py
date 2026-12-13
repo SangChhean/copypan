@@ -85,8 +85,21 @@ NEUTRAL_EN: list[str] = [
     "Watchman Nee", "Witness Lee", "Brother Nee", "Brother Lee", "Nee", "Lee",
     "of", "the", "in", "on", "about", "and", "to", "from", "a", "an", "please", "truth",
 ]
-_NEUTRAL_EN_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(w.lower()) for w in sorted(NEUTRAL_EN, key=len, reverse=True)) + r")\b(?:'s\b)?"
+# 英文：问定义、方法、身份、介绍、意义、出处的说法（匹配方式同上）
+NON_PROGRESSION_EN: list[str] = [
+    "what is", "what are", "what does", "what do", "mean", "meaning",
+    "how can i", "how can we", "how do i", "how do we", "how to", "how should", "can i", "be", "become",
+    "where does", "where do", "where is", "where", "which book", "which message",
+    "who is", "who are", "introduce", "tell me about",
+    "talk about", "talks about", "say about", "says about", "speak about",
+    "importance", "important", "significance",
+]
+_EVIDENCE_STRIP_EN_RE = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(w.lower()) for w in sorted([*NEUTRAL_EN, *NON_PROGRESSION_EN], key=len, reverse=True)
+    )
+    + r")\b(?:'s\b)?"
 )
 
 # 句读标点（写法统一时保留，判断「有没有剩余文字」时去掉）与空白
@@ -354,7 +367,7 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
     - 必须是非空字符串，且出现在用户问题里（中文按统一写法比对，英文去引号后按小写、合并空白比对）；
     - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字；
-    - 英文：去掉 NEUTRAL_EN 后必须还有剩余的字母或数字。
+    - 英文：去掉 NEUTRAL_EN、NON_PROGRESSION_EN 后必须还有剩余的字母或数字。
     """
     if not isinstance(evidence, str) or not evidence.strip():
         return "没有证据"
@@ -365,7 +378,7 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
             return "没有证据"
         if ev not in _normalize_en(question):
             return "证据不在问题里"
-        if not re.search(r"[a-z0-9]", _NEUTRAL_EN_RE.sub(" ", ev)):
+        if not re.search(r"[a-z0-9]", _EVIDENCE_STRIP_EN_RE.sub(" ", ev)):
             return "证据没有问进展的意思"
         return ""
 
