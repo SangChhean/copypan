@@ -560,6 +560,47 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(oa.check_evidence("What gains and changes?", "gains", "en"), "")
 
 
+class EvidenceLeadingTest(unittest.TestCase):
+    """Haiku 在证据开头多加一个虚词（如「在」）时仍算在问题里；其他多出来的字不放宽。"""
+
+    def test_leading_particle(self):
+        q = "职事中关于神的建造的看见是怎样逐步发展的？"
+        ev = "在职事中关于神的建造的看见是怎样逐步发展的"
+        self.assertEqual(oa.check_evidence(q, ev), "")
+        res = asyncio.run(oa.judge(q, oa.prefilter(q), FakeLLM(_reply(True, ["神的建造"], evidence=ev))))
+        self.assertEqual(res["titles"], ["神的建造"])
+
+    def test_others_not_relaxed(self):
+        q = "职事中关于神的建造的看见是怎样逐步发展的？"
+        for ev in ("李弟兄看见是怎样逐步发展的", "在看见有什么不同", "是怎样逐步发展的呢"):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev), "证据不在问题里")
+        self.assertEqual(oa.check_evidence(q, "在"), "证据不在问题里")
+        # 去掉虚词后仍要有问进展的意思
+        self.assertEqual(oa.check_evidence(q, "在职事中"), "证据没有问进展的意思")
+
+
+class FollowerTermsTest(unittest.TestCase):
+    """「那灵的启示」问的是那灵，不另立「启示」一组。"""
+
+    def _terms(self, q):
+        return [g["term"] for g in oa.prefilter(q)["groups"]]
+
+    def test_follower_dropped(self):
+        self.assertEqual(self._terms("关于那灵的启示，倪弟兄之后李弟兄又往前推进了哪些？"), ["那灵"])
+        self.assertEqual(self._terms("復活的真理在職事中有何進展？"), ["复活"])
+
+    def test_standalone_still_hits(self):
+        self.assertEqual(self._terms("启示在职事中的进展"), ["启示"])
+        self.assertEqual(self._terms("真理在职事中的进展"), ["真理"])
+        self.assertEqual(self._terms("神圣的启示在职事中的进展"), ["神圣的启示"])
+        self.assertEqual(self._terms("那灵、启示在职事中的进展"), ["那灵", "启示"])
+        self.assertEqual(self._terms("那灵和真理在职事中的进展"), ["那灵", "真理"])
+
+    def test_term_only_still_blocked(self):
+        self.assertIsNone(oa.prefilter("那灵的启示"))
+
+
 class SubjectTest(unittest.TestCase):
     """is_progression=true 时，发展的主体必须正好是「职事中的看见」。"""
 

@@ -60,6 +60,13 @@ TERM_EXCLUDE: dict[str, list[str]] = {
     "恢复": ["在恢复中", "恢复中", "恢复里"],
 }
 
+# 这些词条紧跟在别的词条后面时只是在说前一个主题（「那灵的启示」「复活的真理」问的是那灵、复活），
+# 不另立一组；单独出现、或属于更长的词条（「神圣的启示」）时照常命中
+FOLLOWER_TERMS: list[str] = ["启示", "真理"]
+
+# Haiku 摘中文证据时偶尔会在开头多加的虚词；比对前去掉（只去这几个，不放宽其他字）
+EVIDENCE_LEADING: list[str] = ["关于", "对于", "在", "对"]
+
 # 证据核查（check_evidence）用的名单，可随时补充；比对前统一写法，先去长词再去短词。
 # 证据去掉触发词、以下两份名单、年份和标点之后没有剩余 → 这句话没有在问进展。
 # 问方法、定义、身份、介绍、意义、出处、内容的说法
@@ -332,6 +339,9 @@ def prefilter(question: str) -> dict | None:
         return None
 
     hits.sort(key=lambda h: h[0])
+    followers = {_normalize(t) for t in FOLLOWER_TERMS}
+    ends = {pos + len(norm) for pos, norm in hits if norm not in followers}
+    hits = [(pos, norm) for pos, norm in hits if norm not in followers or pos not in ends]
     groups: list[dict] = []
     titles: list[str] = []
     for _pos, norm in hits:
@@ -410,8 +420,12 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     ev = _normalize(evidence)
     if not _PUNCT_SPACE_RE.sub("", ev):
         return "没有证据"
-    if ev not in _normalize(question):
-        return "证据不在问题里"
+    q_norm = _normalize(question)
+    if ev not in q_norm:
+        lead = next((w for w in EVIDENCE_LEADING if ev.startswith(w)), "")
+        ev = ev[len(lead):]
+        if not lead or not ev or ev not in q_norm:
+            return "证据不在问题里"
 
     for word in EVIDENCE_BLOCK:
         if _normalize(word) in ev:
