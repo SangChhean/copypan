@@ -159,6 +159,11 @@ def _normalize_en(s: str) -> str:
     return " ".join(t.lower().split())
 
 
+def _words_en(s: str) -> set[str]:
+    """英文问题 / 证据里的词（小写、去标点；God's 算一个词）。"""
+    return set(re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)*", _normalize_en(s)))
+
+
 def _normalize(s: str) -> str:
     """写法统一：简体化 → 删符号 → 之/藉/惟/祂 换字 → 删「的」。"""
     t = to_simplified(s or "")
@@ -365,7 +370,8 @@ def _format_candidates(candidates: list[dict], groups: list[dict] | None = None)
 def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     """
     核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
-    - 必须是非空字符串，且出现在用户问题里（中文按统一写法比对，英文去引号后按小写、合并空白比对）；
+    - 必须是非空字符串，且出现在用户问题里（中文按统一写法做子串比对；
+      英文看每个词是否都在问题里，不要求连续——Haiku 摘英文时偶尔会颠倒词序）；
     - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字；
     - 英文：去掉 NEUTRAL_EN、NON_PROGRESSION_EN 后必须还有剩余的字母或数字。
     """
@@ -374,9 +380,10 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
 
     if lang == "en":
         ev = _normalize_en(evidence)
-        if not ev:
+        words = _words_en(evidence)
+        if not words:
             return "没有证据"
-        if ev not in _normalize_en(question):
+        if not words <= _words_en(question):
             return "证据不在问题里"
         if not re.search(r"[a-z0-9]", _EVIDENCE_STRIP_EN_RE.sub(" ", ev)):
             return "证据没有问进展的意思"

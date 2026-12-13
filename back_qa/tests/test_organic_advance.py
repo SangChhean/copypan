@@ -532,6 +532,26 @@ class EvidenceTest(unittest.TestCase):
         q = "How did God's economy develop in the ministry?"
         self.assertEqual(oa.check_evidence(q, "develop in the ministry", "en"), "")
 
+    def test_english_word_order_relaxed(self):
+        q = "How did the truth of God's economy develop in the ministry?"
+        for ev, want in (
+            ("in the ministry develop", ""),
+            ("Develop, in the ministry.", ""),
+            ("in the ministry", "证据没有问进展的意思"),
+            ("deepen in the ministry", "证据不在问题里"),
+            ("developed in the ministry", "证据不在问题里"),
+            ("?", "没有证据"),
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), want)
+        self.assertIsNotNone(self._judge(q, ["神的经纶"], "in the ministry develop"))
+
+    def test_chinese_still_contiguous(self):
+        # 中文不放宽词序
+        self.assertEqual(
+            oa.check_evidence("神的经纶在职事中如何发展？", "如何发展在职事中"), "证据不在问题里"
+        )
+
     def test_english_whole_word_only(self):
         # 「a」「in」「on」等只按整词去掉，不拆开别的词
         self.assertEqual(oa.check_evidence("What gains and changes?", "gains", "en"), "")
