@@ -5,6 +5,9 @@
 固定测试集：back_qa/scripts/organic_advance_cases.json（应命中 / 不应命中 / 混合 / 观察）。
 「不应命中却走了纲目」是最严重的错误，必须为 0。
 
+盲测题：back_qa/scripts/organic_advance_holdout.json，用 --cases 指定。
+修问题时不要把盲测题原句写进提示词，否则它就失去盲测作用。
+
 运行（需显式加 --yes，防止误跑）：
     python back_qa/scripts/check_organic_advance_live.py --yes
 
@@ -36,8 +39,8 @@ from back_qa.qa.qa_service import STEP3_MODEL, _calc_cost, _call_llm, _safe_pars
 CASES_PATH = Path(__file__).resolve().parent / "organic_advance_cases.json"
 
 
-async def main() -> None:
-    cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+async def main(cases_path: Path = CASES_PATH) -> None:
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
     total_cost = 0.0
     n_ok = 0
     n_scored = 0
@@ -130,7 +133,8 @@ if __name__ == "__main__":
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--yes", action="store_true", help="确认调用真实 Haiku（会产生少量费用）")
+    ap.add_argument("--cases", type=Path, default=CASES_PATH, help="用例文件（默认 organic_advance_cases.json）")
     args = ap.parse_args()
     if not args.yes:
         raise SystemExit("会调用真实 Haiku 并产生少量费用；确认后加 --yes 运行。")
-    asyncio.run(main())
+    asyncio.run(main(args.cases))
