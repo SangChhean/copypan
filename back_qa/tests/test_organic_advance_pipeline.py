@@ -65,6 +65,7 @@ def _oa_result(titles=("神的经纶",), remaining="", truncated=False, lang="zh
         "titles": list(titles),
         "remaining": remaining,
         "truncated": truncated,
+        "evidence": "在职事中如何发展",
         "usage": USAGE,
         "lang": lang,
         "traditional": traditional,
@@ -237,6 +238,7 @@ class PureTest(unittest.TestCase):
         self.assertEqual(len(mon), 1)
         self.assertEqual(mon[0]["intent"], "organic_advance")
         self.assertEqual(mon[0]["oa_titles"], ["神的经纶"])
+        self.assertEqual(mon[0]["oa_evidence"], "在职事中如何发展")
         self.assertAlmostEqual(mon[0]["oa_cost"], OA_COST)
 
     def test_3_stream_only_one_done(self):

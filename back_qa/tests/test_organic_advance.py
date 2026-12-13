@@ -59,9 +59,12 @@ class FakeLLM:
         return self.reply, {"fake_usage": True}
 
 
-def _reply(is_prog: bool, titles: list[str], remaining: str = "") -> str:
+def _reply(is_prog: bool, titles: list[str], remaining: str = "", evidence: str = "如何发展") -> str:
     return json.dumps(
-        {"is_progression": is_prog, "titles": titles, "remaining_question": remaining},
+        {
+            "is_progression": is_prog, "titles": titles,
+            "progression_evidence": evidence, "remaining_question": remaining,
+        },
         ensure_ascii=False,
     )
 
@@ -271,7 +274,7 @@ class PrefilterNormalizeTest(unittest.TestCase):
         ("基督身体的进展", "基督生机的身体"),
         ("《神之经纶》的进展", "神的经纶"),
         ("「神人调和」的脉络", "神人调和"),
-        ("神 的 经纶", "神的经纶"),
+        ("神 的 经纶 的进展", "神的经纶"),
         ("聖經的結晶意義的進展", "圣经的结晶意义"),
         ("传福音的进展", "传扬福音"),
         ("经纶的进展", "神的经纶"),
@@ -367,6 +370,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(res["titles"], ["神的经纶"])
         self.assertEqual(res["remaining"], "")
         self.assertFalse(res["truncated"])
+        self.assertEqual(res["evidence"], "如何发展")
         self.assertEqual(res["usage"], {"fake_usage": True})
         self.assertEqual(res["lang"], "zh")
         self.assertFalse(res["traditional"])
@@ -386,7 +390,7 @@ class JudgeTest(unittest.TestCase):
 
     def test_traditional_flag_passthrough(self):
         q = "聖經在職事中的進展"
-        llm = FakeLLM(_reply(True, ["圣经—神的话"]))
+        llm = FakeLLM(_reply(True, ["圣经—神的话"], evidence="的進展"))
         res = self._run(llm, q, oa.prefilter(q))
         self.assertTrue(res["traditional"])
         self.assertEqual(res["titles"], ["圣经—神的话"])
@@ -406,7 +410,7 @@ class JudgeTest(unittest.TestCase):
         q = "神的经纶、神的分赐、神的行政、神人调和在职事中的进展"
         pre = oa.prefilter(q)
         titles = ["神的经纶", "神的分赐", "神的行政", "神人调和"]
-        res = self._run(FakeLLM(_reply(True, titles)), q, pre)
+        res = self._run(FakeLLM(_reply(True, titles, evidence="的进展")), q, pre)
         self.assertEqual(res["titles"], titles[:3])
         self.assertTrue(res["truncated"])
 
@@ -432,6 +436,99 @@ class JudgeTest(unittest.TestCase):
         llm = FakeLLM(_reply(True, ["神的经纶"]))
         self.assertIsNone(self._run(llm, pre={"lang": "zh", "candidates": []}))
         self.assertEqual(llm.calls, [])
+
+
+class PrefilterTermOnlyTest(unittest.TestCase):
+    """只输入词条、没有问什么 → prefilter 直接返回 None，不调用 Haiku。"""
+
+    def test_term_only(self):
+        for q in ("得胜者", "得胜者？", "「神的经纶」", "生命", "基督的身体", "聖經", "神的经纶、神的分赐",
+                  "得胜者?!", " 神的经纶 。"):
+            with self.subTest(q=q):
+                self.assertIsNone(oa.prefilter(q))
+
+    def test_term_with_question_still_hits(self):
+        for q in ("得胜者的进展", "什么是得胜者？", "神的经纶、神的分赐的进展"):
+            with self.subTest(q=q):
+                self.assertIsNotNone(oa.prefilter(q))
+
+
+class EvidenceTest(unittest.TestCase):
+    """Haiku 回 true 时，摘出的证据须通过程序核查。"""
+
+    def _judge(self, q, titles, evidence):
+        pre = oa.prefilter(q)
+        self.assertIsNotNone(pre, q)
+        return asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, titles, evidence=evidence))))
+
+    def test_invalid(self):
+        for q, title, ev in (
+            ("如何作得胜者？", "得胜者", "如何作"),
+            ("如何做得胜者？", "得胜者", "如何做"),
+            ("职事信息里哪里说到神的经纶？", "神的经纶", "哪里说到"),
+            ("倪文集和李文集中如何讲基督的身体？", "基督生机的身体", "倪文集和李文集中如何讲"),
+            ("得胜者的进展", "得胜者", "得胜者"),
+            ("李弟兄晚年怎样讲得胜者？", "得胜者", "晚年怎样讲"),
+            ("李弟兄1984年讲了什么得胜者的信息？", "得胜者", "1984年讲了什么"),
+            ("得胜者是什么意思？", "得胜者", "是什么意思"),
+            ("神的经纶有什么重要性？", "神的经纶", "有什么重要性"),
+            ("哪本书讲到基督的身体？", "基督生机的身体", "哪本书讲到"),
+            ("神的经纶在职事中如何发展？", "神的经纶", ""),
+            ("神的经纶在职事中如何发展？", "神的经纶", "？"),
+            ("神的经纶在职事中如何发展？", "神的经纶", None),
+            ("神的经纶在职事中如何发展？", "神的经纶", "前后有什么不同"),
+        ):
+            with self.subTest(q=q, ev=ev):
+                with self.assertLogs("qa", level="INFO") as logs:
+                    self.assertIsNone(self._judge(q, [title], ev))
+                self.assertTrue(any("证据无效：" in line for line in logs.output))
+
+    def test_missing_field(self):
+        q = "神的经纶在职事中如何发展？"
+        llm = FakeLLM(json.dumps({"is_progression": True, "titles": ["神的经纶"]}, ensure_ascii=False))
+        self.assertIsNone(asyncio.run(oa.judge(q, oa.prefilter(q), llm)))
+
+    def test_valid(self):
+        for q, title, ev in (
+            ("神的经纶在职事中如何发展？", "神的经纶", "在职事中如何发展"),
+            ("神的经纶前后有什么不同？", "神的经纶", "前后有什么不同"),
+            ("对得胜者，李弟兄晚年比早期加深了什么？", "得胜者", "李弟兄晚年比早期加深了什么"),
+            ("倪文集和李文集对基督的身体的讲法有什么不同？", "基督生机的身体", "讲法有什么不同"),
+            # 繁体问题配简体证据
+            ("聖經在職事中的進展", "圣经—神的话", "在职事中的进展"),
+            # 英文：大小写、空白不同
+            ("How did God's economy  develop in the ministry?", "神的经纶", "Develop in the Ministry"),
+        ):
+            with self.subTest(q=q, ev=ev):
+                res = self._judge(q, [title], ev)
+                self.assertIsNotNone(res)
+                self.assertEqual(res["titles"], [title])
+                self.assertEqual(res["evidence"], ev)
+
+    def test_english_evidence_not_in_question(self):
+        self.assertIsNone(self._judge("What is God's economy?", ["神的经纶"], "develop in the ministry"))
+
+
+class LiveCasesFileTest(unittest.TestCase):
+    """固定测试集文件本身有效（不调用 API）。"""
+
+    def test_cases_file(self):
+        cases = json.loads(
+            (ROOT / "back_qa" / "scripts" / "organic_advance_cases.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(set(cases), {"应命中", "不应命中", "混合", "观察"})
+        questions = [c["question"] for items in cases.values() for c in items]
+        self.assertEqual(len(questions), len(set(questions)))
+        for group, items in cases.items():
+            for c in items:
+                with self.subTest(q=c["question"]):
+                    pre = oa.prefilter(c["question"])
+                    if group in ("应命中", "混合"):
+                        self.assertTrue(set(c["titles"]) <= set(_titles(pre)))
+                    else:
+                        self.assertNotIn("titles", c)
+                    if c.get("prefilter_none"):
+                        self.assertIsNone(pre)
 
 
 class FormatArticlesTest(unittest.TestCase):

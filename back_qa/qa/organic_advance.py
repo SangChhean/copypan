@@ -16,6 +16,11 @@
   相关超过 MAX_RELATED 篇说明词条太宽泛，只给默认；单字词条不加相关。
   prefilter 返回 groups（每个命中词条一组），交给 Haiku 每组最多选一篇。
 
+两个条件都满足才输出纲目（拿不准一律走正常问答）：
+  1. 问题里有触发词，且不是只有触发词（prefilter）；
+  2. 有「问进展」的语义：Haiku 须从问题中摘出表达问进展的原话，由程序核查（judge / check_evidence）。
+修改触发词、提示词或识别逻辑后，必须跑 back_qa/scripts/check_organic_advance_live.py 的固定测试集。
+
 对外：
 - prefilter(question)                   本地关键词预筛（零成本）
 - judge(question, pre, call_llm)        Haiku 语义判断（失败一律返回 None，调用方照原流程）
@@ -54,6 +59,29 @@ TERM_EXCLUDE: dict[str, list[str]] = {
     "主的恢复": ["在主的恢复中", "在主的恢复里", "主的恢复中", "主的恢复里"],
     "恢复": ["在恢复中", "恢复中", "恢复里"],
 }
+
+# 证据核查（check_evidence）用的名单，可随时补充；比对前统一写法，先去长词再去短词。
+# 证据去掉触发词、以下两份名单、年份和标点之后没有剩余 → 这句话没有在问进展。
+# 问方法、定义、身份、介绍、意义、出处、内容的说法
+NON_PROGRESSION: list[str] = [
+    "如何作", "怎样作", "怎么作", "如何做", "怎样做", "怎么做",
+    "如何成为", "怎样成为", "怎么成为", "如何才能", "怎样才能", "怎么才能",
+    "什么是", "是什么", "是什么意思", "什么意思", "是谁", "介绍", "谈谈",
+    "有什么意义", "有何意义", "意义", "有什么重要", "有什么重要性", "重要性",
+    "哪里说到", "哪里讲到", "在哪里", "哪里", "哪本书", "哪篇信息", "出处", "说到", "讲到",
+    "如何讲", "怎样讲", "怎么讲", "如何说", "怎样说", "怎么说", "讲了什么", "说了什么", "讲什么", "说什么",
+]
+# 只表示范围、人物或时间，本身不表示进展
+NEUTRAL: list[str] = [
+    "倪柝声弟兄", "李常受弟兄", "倪柝声", "李常受", "倪弟兄", "李弟兄",
+    "倪文集", "李文集", "文集", "职事信息", "职事", "信息",
+    "早期", "晚期", "早年", "晚年", "第一阶段", "第二阶段", "第三阶段", "第四阶段", "高峰阶段",
+    "请", "一下", "关于", "对于", "在", "中", "里", "和", "与", "及", "对", "吗", "呢",
+]
+
+# 句读标点（写法统一时保留，判断「有没有剩余文字」时去掉）与空白
+_PUNCT_SPACE_RE = re.compile(r"[，。？！；：、,.?!;:\s]+")
+_YEAR_RE = re.compile(r"\d{2,4}年?")
 
 # 中日韩文字（含扩展 A、兼容汉字、假名、谚文）
 _CJK_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]")
@@ -157,6 +185,13 @@ def _in_excluded_word(text: str, pos: int, term: str) -> bool:
     return False
 
 
+# 证据核查时要去掉的词（统一写法后，长词在前）
+_EVIDENCE_STRIP: list[str] = sorted(
+    {_normalize(w) for w in [*NORM_NAME_TITLES, *NON_PROGRESSION, *NEUTRAL]} - {""},
+    key=lambda w: (-len(w), w),
+)
+
+
 def _candidate(title: str) -> dict:
     return {"title": title, "names": list(TITLE_NAMES.get(title, []))}
 
@@ -181,7 +216,7 @@ def prefilter(question: str) -> dict | None:
     本地预筛：
     - 无中日韩文字 → 视为英文：{"lang":"en","candidates": 全部文章}（不分组）
     - 中文：在统一写法后的问题中找词条（长词优先，同长度从左到右，已被覆盖的位置不再匹配）；
-      无命中 → None；有 →
+      无命中 → None；去掉词条和标点后没有剩余文字（只输入了词条，没有问什么）→ None；有 →
       {"lang":"zh","traditional":bool,
        "groups":[{"term":原词条,"default":[title],"related":[title,...]}],  # 按在问题中出现的先后
        "candidates":[{"title","names"}]}                                    # 各组 title 去重合并
@@ -218,6 +253,10 @@ def prefilter(question: str) -> dict | None:
                 hits.append((pos, name))
 
     if not hits:
+        return None
+
+    rest = "".join(c for c, used in zip(q_norm, covered) if not used)
+    if not _PUNCT_SPACE_RE.sub("", rest):
         return None
 
     hits.sort(key=lambda h: h[0])
@@ -263,11 +302,40 @@ def _format_candidates(candidates: list[dict], groups: list[dict] | None = None)
     return "\n".join(lines)
 
 
+def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
+    """
+    核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
+    - 必须是非空字符串，且出现在用户问题里（中文按统一写法比对，英文按小写、合并空白比对）；
+    - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字。
+    """
+    if not isinstance(evidence, str) or not evidence.strip():
+        return "没有证据"
+
+    if lang == "en":
+        ev = " ".join(evidence.lower().split())
+        return "" if ev in " ".join((question or "").lower().split()) else "证据不在问题里"
+
+    ev = _normalize(evidence)
+    if not _PUNCT_SPACE_RE.sub("", ev):
+        return "没有证据"
+    if ev not in _normalize(question):
+        return "证据不在问题里"
+
+    # 用空格占位，免得去掉一个词后前后的字拼成别的词
+    rest = ev
+    for word in _EVIDENCE_STRIP:
+        rest = rest.replace(word, " ")
+    rest = _YEAR_RE.sub(" ", rest)
+    if not _PUNCT_SPACE_RE.sub("", rest):
+        return "证据没有问进展的意思"
+    return ""
+
+
 async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
     """
     用 Haiku 判断是否在问「在职事中的进展」。
-    返回 {"titles","remaining","truncated","usage","lang","traditional"}；
-    不是进展问题、或任何异常 / 解析失败 / 超时 → None（调用方照原流程）。
+    返回 {"titles","remaining","truncated","evidence","usage","lang","traditional"}；
+    不是进展问题、证据核查不通过、或任何异常 / 解析失败 / 超时 → None（调用方照原流程）。
     """
     try:
         from back_qa.qa.prompts import ORGANIC_ADVANCE_DETECTION
@@ -295,6 +363,13 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
         if parsed.get("is_progression") is not True:
             return None
 
+        evidence = parsed.get("progression_evidence")
+        reason = check_evidence(question, evidence, pre.get("lang", "zh"))
+        if reason:
+            logger.info("[QA] 进展判断 证据无效：%s evidence=%r question=%s", reason, evidence, question[:80])
+            return None
+        evidence = evidence.strip()
+
         raw_titles = parsed.get("titles") or []
         if not isinstance(raw_titles, list):
             logger.warning("[QA] 进展判断 titles 不是数组：%r", raw_titles)
@@ -314,13 +389,14 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
         remaining = str(remaining).strip() if isinstance(remaining, str) else ""
 
         logger.info(
-            "[QA] 进展判断命中 titles=%s truncated=%s remaining=%s",
-            titles, truncated, remaining[:80],
+            "[QA] 进展判断命中 titles=%s evidence=%s truncated=%s remaining=%s",
+            titles, evidence, truncated, remaining[:80],
         )
         return {
             "titles": titles,
             "remaining": remaining,
             "truncated": truncated,
+            "evidence": evidence,
             "usage": usage,
             "lang": pre.get("lang", "zh"),
             "traditional": bool(pre.get("traditional", False)),

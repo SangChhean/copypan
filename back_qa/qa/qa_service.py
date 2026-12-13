@@ -1353,6 +1353,7 @@ async def _run_pipeline_until_step4(
                     "found": True,
                     "intent": OA_INTENT,
                     "oa_titles": oa["titles"],
+                    "oa_evidence": oa.get("evidence", ""),
                     "oa_cost": oa_cost,
                     "total_elapsed_ms": elapsed,
                     "total_cost_usd": round(oa_cost, 4),
@@ -1385,6 +1386,7 @@ async def _run_pipeline_until_step4(
                 "oa_monitor": {
                     "intent": OA_INTENT_MIXED,
                     "oa_titles": oa["titles"],
+                    "oa_evidence": oa.get("evidence", ""),
                     "oa_cost": oa_cost,
                     "oa_question": question,
                 },
