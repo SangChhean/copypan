@@ -59,9 +59,13 @@ class FakeLLM:
         return self.reply, {"fake_usage": True}
 
 
-def _reply(is_prog: bool, titles: list[str], remaining: str = "") -> str:
+def _reply(is_prog: bool, titles: list[str], remaining: str = "", evidence: str = "如何发展",
+           subject: str | None = "职事中的看见") -> str:
     return json.dumps(
-        {"is_progression": is_prog, "titles": titles, "remaining_question": remaining},
+        {
+            "progression_subject": subject, "is_progression": is_prog, "titles": titles,
+            "progression_evidence": evidence, "remaining_question": remaining,
+        },
         ensure_ascii=False,
     )
 
@@ -271,7 +275,7 @@ class PrefilterNormalizeTest(unittest.TestCase):
         ("基督身体的进展", "基督生机的身体"),
         ("《神之经纶》的进展", "神的经纶"),
         ("「神人调和」的脉络", "神人调和"),
-        ("神 的 经纶", "神的经纶"),
+        ("神 的 经纶 的进展", "神的经纶"),
         ("聖經的結晶意義的進展", "圣经的结晶意义"),
         ("传福音的进展", "传扬福音"),
         ("经纶的进展", "神的经纶"),
@@ -367,6 +371,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(res["titles"], ["神的经纶"])
         self.assertEqual(res["remaining"], "")
         self.assertFalse(res["truncated"])
+        self.assertEqual(res["evidence"], "如何发展")
         self.assertEqual(res["usage"], {"fake_usage": True})
         self.assertEqual(res["lang"], "zh")
         self.assertFalse(res["traditional"])
@@ -386,7 +391,7 @@ class JudgeTest(unittest.TestCase):
 
     def test_traditional_flag_passthrough(self):
         q = "聖經在職事中的進展"
-        llm = FakeLLM(_reply(True, ["圣经—神的话"]))
+        llm = FakeLLM(_reply(True, ["圣经—神的话"], evidence="的進展"))
         res = self._run(llm, q, oa.prefilter(q))
         self.assertTrue(res["traditional"])
         self.assertEqual(res["titles"], ["圣经—神的话"])
@@ -406,7 +411,7 @@ class JudgeTest(unittest.TestCase):
         q = "神的经纶、神的分赐、神的行政、神人调和在职事中的进展"
         pre = oa.prefilter(q)
         titles = ["神的经纶", "神的分赐", "神的行政", "神人调和"]
-        res = self._run(FakeLLM(_reply(True, titles)), q, pre)
+        res = self._run(FakeLLM(_reply(True, titles, evidence="的进展")), q, pre)
         self.assertEqual(res["titles"], titles[:3])
         self.assertTrue(res["truncated"])
 
@@ -432,6 +437,269 @@ class JudgeTest(unittest.TestCase):
         llm = FakeLLM(_reply(True, ["神的经纶"]))
         self.assertIsNone(self._run(llm, pre={"lang": "zh", "candidates": []}))
         self.assertEqual(llm.calls, [])
+
+
+class PrefilterTermOnlyTest(unittest.TestCase):
+    """只输入词条、没有问什么 → prefilter 直接返回 None，不调用 Haiku。"""
+
+    def test_term_only(self):
+        for q in ("得胜者", "得胜者？", "「神的经纶」", "生命", "基督的身体", "聖經", "神的经纶、神的分赐",
+                  "得胜者?!", " 神的经纶 。"):
+            with self.subTest(q=q):
+                self.assertIsNone(oa.prefilter(q))
+
+    def test_term_with_question_still_hits(self):
+        for q in ("得胜者的进展", "什么是得胜者？", "神的经纶、神的分赐的进展"):
+            with self.subTest(q=q):
+                self.assertIsNotNone(oa.prefilter(q))
+
+
+class EvidenceTest(unittest.TestCase):
+    """Haiku 回 true 时，摘出的证据须通过程序核查。"""
+
+    def _judge(self, q, titles, evidence):
+        pre = oa.prefilter(q)
+        self.assertIsNotNone(pre, q)
+        return asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, titles, evidence=evidence))))
+
+    def test_invalid(self):
+        for q, title, ev in (
+            ("如何作得胜者？", "得胜者", "如何作"),
+            ("如何做得胜者？", "得胜者", "如何做"),
+            ("职事信息里哪里说到神的经纶？", "神的经纶", "哪里说到"),
+            ("倪文集和李文集中如何讲基督的身体？", "基督生机的身体", "倪文集和李文集中如何讲"),
+            ("得胜者的进展", "得胜者", "得胜者"),
+            ("李弟兄晚年怎样讲得胜者？", "得胜者", "晚年怎样讲"),
+            ("李弟兄1984年讲了什么得胜者的信息？", "得胜者", "1984年讲了什么"),
+            ("得胜者是什么意思？", "得胜者", "是什么意思"),
+            ("神的经纶有什么重要性？", "神的经纶", "有什么重要性"),
+            ("哪本书讲到基督的身体？", "基督生机的身体", "哪本书讲到"),
+            ("神的经纶在职事中如何发展？", "神的经纶", ""),
+            ("神的经纶在职事中如何发展？", "神的经纶", "？"),
+            ("神的经纶在职事中如何发展？", "神的经纶", None),
+            ("神的经纶在职事中如何发展？", "神的经纶", "前后有什么不同"),
+        ):
+            with self.subTest(q=q, ev=ev):
+                with self.assertLogs("qa", level="INFO") as logs:
+                    self.assertIsNone(self._judge(q, [title], ev))
+                self.assertTrue(any("证据无效：" in line for line in logs.output))
+
+    def test_missing_field(self):
+        q = "神的经纶在职事中如何发展？"
+        llm = FakeLLM(json.dumps(
+            {"progression_subject": "职事中的看见", "is_progression": True, "titles": ["神的经纶"]}, ensure_ascii=False
+        ))
+        self.assertIsNone(asyncio.run(oa.judge(q, oa.prefilter(q), llm)))
+
+    def test_valid(self):
+        for q, title, ev in (
+            ("神的经纶在职事中如何发展？", "神的经纶", "在职事中如何发展"),
+            ("神的经纶前后有什么不同？", "神的经纶", "前后有什么不同"),
+            ("对得胜者，李弟兄晚年比早期加深了什么？", "得胜者", "李弟兄晚年比早期加深了什么"),
+            ("倪文集和李文集对基督的身体的讲法有什么不同？", "基督生机的身体", "讲法有什么不同"),
+            # 繁体问题配简体证据
+            ("聖經在職事中的進展", "圣经—神的话", "在职事中的进展"),
+            # 英文：大小写、空白不同
+            ("How did God's economy  develop in the ministry?", "神的经纶", "Develop in the Ministry"),
+        ):
+            with self.subTest(q=q, ev=ev):
+                res = self._judge(q, [title], ev)
+                self.assertIsNotNone(res)
+                self.assertEqual(res["titles"], [title])
+                self.assertEqual(res["evidence"], ev)
+
+    def test_english_evidence_not_in_question(self):
+        self.assertIsNone(self._judge("What is God's economy?", ["神的经纶"], "develop in the ministry"))
+
+
+    def test_english_scope_only_invalid(self):
+        q = "How did the truth of God's economy develop in the ministry of Brother Lee's?"
+        for ev in ("in the ministry", "The Ministry", "the truth of", "of Brother Lee's"):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), "证据没有问进展的意思")
+                self.assertIsNone(self._judge(q, ["神的经纶"], ev))
+        self.assertIsNotNone(self._judge(q, ["神的经纶"], "develop in the ministry"))
+
+    def test_english_non_progression_invalid(self):
+        for q, ev in (
+            ("What is God's economy?", "What is"),
+            ("How can I be an overcomer?", "How can I be"),
+            ("Where does Witness Lee talk about the Body of Christ?", "Where does Witness Lee talk about"),
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), "证据没有问进展的意思")
+
+    def test_english_progression_valid(self):
+        q = "How did Brother Lee's understanding of the overcomers deepen from his early to late ministry?"
+        self.assertEqual(oa.check_evidence(q, "deepen from his early to late ministry", "en"), "")
+        q = "How did God's economy develop in the ministry?"
+        self.assertEqual(oa.check_evidence(q, "develop in the ministry", "en"), "")
+
+    def test_english_word_order_relaxed(self):
+        q = "How did the truth of God's economy develop in the ministry?"
+        for ev, want in (
+            ("in the ministry develop", ""),
+            ("Develop, in the ministry.", ""),
+            ("in the ministry", "证据没有问进展的意思"),
+            ("deepen in the ministry", "证据不在问题里"),
+            ("developed in the ministry", "证据不在问题里"),
+            ("?", "没有证据"),
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), want)
+        self.assertIsNotNone(self._judge(q, ["神的经纶"], "in the ministry develop"))
+
+    def test_chinese_still_contiguous(self):
+        # 中文不放宽词序
+        self.assertEqual(
+            oa.check_evidence("神的经纶在职事中如何发展？", "如何发展在职事中"), "证据不在问题里"
+        )
+
+    def test_english_whole_word_only(self):
+        # 「a」「in」「on」等只按整词去掉，不拆开别的词
+        self.assertEqual(oa.check_evidence("What gains and changes?", "gains", "en"), "")
+
+
+class EvidenceLeadingTest(unittest.TestCase):
+    """Haiku 在证据开头多加一个虚词（如「在」）时仍算在问题里；其他多出来的字不放宽。"""
+
+    def test_leading_particle(self):
+        q = "职事中关于神的建造的看见是怎样逐步发展的？"
+        ev = "在职事中关于神的建造的看见是怎样逐步发展的"
+        self.assertEqual(oa.check_evidence(q, ev), "")
+        res = asyncio.run(oa.judge(q, oa.prefilter(q), FakeLLM(_reply(True, ["神的建造"], evidence=ev))))
+        self.assertEqual(res["titles"], ["神的建造"])
+
+    def test_others_not_relaxed(self):
+        q = "职事中关于神的建造的看见是怎样逐步发展的？"
+        for ev in ("李弟兄看见是怎样逐步发展的", "在看见有什么不同", "是怎样逐步发展的呢"):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev), "证据不在问题里")
+        self.assertEqual(oa.check_evidence(q, "在"), "证据不在问题里")
+        # 去掉虚词后仍要有问进展的意思
+        self.assertEqual(oa.check_evidence(q, "在职事中"), "证据没有问进展的意思")
+
+
+class FollowerTermsTest(unittest.TestCase):
+    """「那灵的启示」问的是那灵，不另立「启示」一组。"""
+
+    def _terms(self, q):
+        return [g["term"] for g in oa.prefilter(q)["groups"]]
+
+    def test_follower_dropped(self):
+        self.assertEqual(self._terms("关于那灵的启示，倪弟兄之后李弟兄又往前推进了哪些？"), ["那灵"])
+        self.assertEqual(self._terms("復活的真理在職事中有何進展？"), ["复活"])
+
+    def test_standalone_still_hits(self):
+        self.assertEqual(self._terms("启示在职事中的进展"), ["启示"])
+        self.assertEqual(self._terms("真理在职事中的进展"), ["真理"])
+        self.assertEqual(self._terms("神圣的启示在职事中的进展"), ["神圣的启示"])
+        self.assertEqual(self._terms("那灵、启示在职事中的进展"), ["那灵", "启示"])
+        self.assertEqual(self._terms("那灵和真理在职事中的进展"), ["那灵", "真理"])
+
+    def test_term_only_still_blocked(self):
+        self.assertIsNone(oa.prefilter("那灵的启示"))
+
+
+class SubjectTest(unittest.TestCase):
+    """is_progression=true 时，发展的主体必须正好是「职事中的看见」。"""
+
+    def test_subject(self):
+        q = "神的经纶在职事中如何发展？"
+        pre = oa.prefilter(q)
+        for subject in ("事物本身", "人物经历", "实际情况", "圣经启示", "其他", "职事", "", None):
+            with self.subTest(subject=subject):
+                with self.assertLogs("qa", level="INFO") as logs:
+                    self.assertIsNone(
+                        asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, ["神的经纶"], subject=subject))))
+                    )
+                self.assertTrue(any("发展的主体不是" in line for line in logs.output))
+        res = asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, ["神的经纶"]))))
+        self.assertEqual(res["titles"], ["神的经纶"])
+
+
+class EvidenceBlockTest(unittest.TestCase):
+    """证据含历史、生平、近况的词 → 无效（即使 Haiku 说主体是职事中的看见）。"""
+
+    def test_block(self):
+        for q, ev, word in (
+            ("召会的历史是怎样发展过来的？", "历史是怎样发展过来的", "历史"),
+            ("召會的歷史是怎樣發展過來的？", "歷史是怎樣發展過來的", "历史"),
+            ("倪弟兄一生的事奉经历了哪些阶段？", "一生的事奉经历了哪些阶段", "一生"),
+            ("倪弟兄的生平和事奉有哪些阶段？", "生平和事奉有哪些阶段", "生平"),
+            ("召会近几年如何发展？", "近几年如何发展", "近几年"),
+            ("召会最近有什么进展？", "最近有什么进展", "最近"),
+            ("召会这几年有什么进展？", "这几年有什么进展", "这几年"),
+            ("How did the history of the church develop?", "history of the church develop", "history"),
+            ("How has the church developed recently?", "developed recently", "recently"),
+            ("How has the church grown in recent years?", "grown in recent years", "in recent years"),
+            ("How did his life story develop?", "life story develop", "life story"),
+            ("How does the biography of Watchman Nee develop?", "biography of Watchman Nee develop", "biography"),
+        ):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertEqual(oa.check_evidence(q, ev, pre["lang"]), f"证据含「{word}」")
+                self.assertIsNone(asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, ["召会"], evidence=ev)))))
+
+
+class QuotesTest(unittest.TestCase):
+    """问题里的引号先换成「」『』再交给 Haiku，免得照抄时损坏 JSON。"""
+
+    def test_unify_quotes(self):
+        for src, want in (
+            ("“神人”的进展", "「神人」的进展"),
+            ('"神人"和"神人调和"', "「神人」和「神人调和」"),
+            ("‘神人’的进展", "『神人』的进展"),
+            ("“神人的进展", "「神人的进展"),
+            ("神人”的进展", "神人」的进展"),
+            ("神人’的进展", "神人』的进展"),
+            ("God’s economy", "God’s economy"),
+            ("the overcomers’ growth", "the overcomers’ growth"),
+            ("‘God’s economy’", "『God’s economy』"),
+        ):
+            with self.subTest(src=src):
+                self.assertEqual(oa._unify_quotes(src), want)
+
+    def test_question_sent_with_unified_quotes(self):
+        for quoted, want in (("“神人”", "「神人」"), ('"神人"', "「神人」"), ("‘神人’", "『神人』")):
+            q = f"李弟兄晚年对{quoted}的讲法比早期加深了什么？"
+            # Haiku 可能照抄换过的引号、也可能不带引号
+            for ev in (f"晚年对{want}的讲法比早期加深了什么", "晚年对神人的讲法比早期加深了什么", f"晚年对{quoted}的讲法"):
+                with self.subTest(q=q, ev=ev):
+                    llm = FakeLLM(_reply(True, ["神人"], evidence=ev))
+                    res = asyncio.run(oa.judge(q, oa.prefilter(q), llm))
+                    self.assertEqual(res["titles"], ["神人"])
+                    prompt = llm.calls[0][0]
+                    self.assertIn(f"李弟兄晚年对{want}的讲法比早期加深了什么？", prompt)
+                    self.assertNotIn(q, prompt)
+
+    def test_english_quotes_and_apostrophe(self):
+        q = "How did “God’s economy” develop in the ministry?"
+        for ev in ("God's economy develop in the ministry", "「God’s economy」 develop"):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev, "en"), "")
+
+
+class LiveCasesFileTest(unittest.TestCase):
+    """固定测试集文件本身有效（不调用 API）。"""
+
+    def test_cases_file(self):
+        cases = json.loads(
+            (ROOT / "back_qa" / "scripts" / "organic_advance_cases.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(set(cases), {"应命中", "不应命中", "混合", "观察"})
+        questions = [c["question"] for items in cases.values() for c in items]
+        self.assertEqual(len(questions), len(set(questions)))
+        for group, items in cases.items():
+            for c in items:
+                with self.subTest(q=c["question"]):
+                    pre = oa.prefilter(c["question"])
+                    if group in ("应命中", "混合"):
+                        self.assertTrue(set(c["titles"]) <= set(_titles(pre)))
+                    else:
+                        self.assertNotIn("titles", c)
+                    if c.get("prefilter_none"):
+                        self.assertIsNone(pre)
 
 
 class FormatArticlesTest(unittest.TestCase):

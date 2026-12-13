@@ -16,6 +16,11 @@
   相关超过 MAX_RELATED 篇说明词条太宽泛，只给默认；单字词条不加相关。
   prefilter 返回 groups（每个命中词条一组），交给 Haiku 每组最多选一篇。
 
+两个条件都满足才输出纲目（拿不准一律走正常问答）：
+  1. 问题里有触发词，且不是只有触发词（prefilter）；
+  2. 有「问进展」的语义：Haiku 须从问题中摘出表达问进展的原话，由程序核查（judge / check_evidence）。
+修改触发词、提示词或识别逻辑后，必须跑 back_qa/scripts/check_organic_advance_live.py 的固定测试集。
+
 对外：
 - prefilter(question)                   本地关键词预筛（零成本）
 - judge(question, pre, call_llm)        Haiku 语义判断（失败一律返回 None，调用方照原流程）
@@ -55,6 +60,66 @@ TERM_EXCLUDE: dict[str, list[str]] = {
     "恢复": ["在恢复中", "恢复中", "恢复里"],
 }
 
+# 这些词条紧跟在别的词条后面时只是在说前一个主题（「那灵的启示」「复活的真理」问的是那灵、复活），
+# 不另立一组；单独出现、或属于更长的词条（「神圣的启示」）时照常命中
+FOLLOWER_TERMS: list[str] = ["启示", "真理"]
+
+# Haiku 摘中文证据时偶尔会在开头多加的虚词；比对前去掉（只去这几个，不放宽其他字）
+EVIDENCE_LEADING: list[str] = ["关于", "对于", "在", "对"]
+
+# 证据核查（check_evidence）用的名单，可随时补充；比对前统一写法，先去长词再去短词。
+# 证据去掉触发词、以下两份名单、年份和标点之后没有剩余 → 这句话没有在问进展。
+# 问方法、定义、身份、介绍、意义、出处、内容的说法
+NON_PROGRESSION: list[str] = [
+    "如何作", "怎样作", "怎么作", "如何做", "怎样做", "怎么做",
+    "如何成为", "怎样成为", "怎么成为", "如何才能", "怎样才能", "怎么才能",
+    "什么是", "是什么", "是什么意思", "什么意思", "是谁", "介绍", "谈谈",
+    "有什么意义", "有何意义", "意义", "有什么重要", "有什么重要性", "重要性",
+    "哪里说到", "哪里讲到", "在哪里", "哪里", "哪本书", "哪篇信息", "出处", "说到", "讲到",
+    "如何讲", "怎样讲", "怎么讲", "如何说", "怎样说", "怎么说", "讲了什么", "说了什么", "讲什么", "说什么",
+]
+# 只表示范围、人物或时间，本身不表示进展
+NEUTRAL: list[str] = [
+    "倪柝声弟兄", "李常受弟兄", "倪柝声", "李常受", "倪弟兄", "李弟兄",
+    "倪文集", "李文集", "文集", "职事信息", "职事", "信息",
+    "早期", "晚期", "早年", "晚年", "第一阶段", "第二阶段", "第三阶段", "第四阶段", "高峰阶段",
+    "请", "一下", "关于", "对于", "在", "中", "里", "和", "与", "及", "对", "吗", "呢",
+]
+
+# 证据里出现任一就判无效：问的是历史、生平或近况，不是职事中的看见如何推进（宁可走正常问答）
+EVIDENCE_BLOCK: list[str] = ["历史", "一生", "生平", "近几年", "最近", "这几年"]
+EVIDENCE_BLOCK_EN: list[str] = ["history", "life story", "biography", "recently", "in recent years"]
+
+# Haiku 判断的「是什么在发展」（progression_subject）：只有这一类才可能是进展
+PROGRESSION_SUBJECT = "职事中的看见"
+
+# 英文：只表示范围、人物的词（整词匹配、不区分大小写，先长后短；所有格 's 一并去掉）
+NEUTRAL_EN: list[str] = [
+    "in the ministry", "the ministry", "ministry",
+    "Watchman Nee", "Witness Lee", "Brother Nee", "Brother Lee", "Nee", "Lee",
+    "of", "the", "in", "on", "about", "and", "to", "from", "a", "an", "please", "truth",
+]
+# 英文：问定义、方法、身份、介绍、意义、出处的说法（匹配方式同上）
+NON_PROGRESSION_EN: list[str] = [
+    "what is", "what are", "what does", "what do", "mean", "meaning",
+    "how can i", "how can we", "how do i", "how do we", "how to", "how should", "can i", "be", "become",
+    "where does", "where do", "where is", "where", "which book", "which message",
+    "who is", "who are", "introduce", "tell me about",
+    "talk about", "talks about", "say about", "says about", "speak about",
+    "importance", "important", "significance",
+]
+_EVIDENCE_STRIP_EN_RE = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(w.lower()) for w in sorted([*NEUTRAL_EN, *NON_PROGRESSION_EN], key=len, reverse=True)
+    )
+    + r")\b(?:'s\b)?"
+)
+
+# 句读标点（写法统一时保留，判断「有没有剩余文字」时去掉）与空白
+_PUNCT_SPACE_RE = re.compile(r"[，。？！；：、,.?!;:\s]+")
+_YEAR_RE = re.compile(r"\d{2,4}年?")
+
 # 中日韩文字（含扩展 A、兼容汉字、假名、谚文）
 _CJK_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]")
 
@@ -69,6 +134,48 @@ _STRIP_CHARS = (
 )
 _STRIP_TABLE = {ord(c): None for c in _STRIP_CHARS}
 _REPLACE_TABLE = {ord("之"): "的", ord("藉"): "借", ord("惟"): "唯", ord("祂"): "他"}
+
+
+def _unify_quotes(s: str) -> str:
+    """
+    双引号 → 「」，单引号 ‘ ’ → 『』（不成对的也换）。
+    问题交给 Haiku 之前先换：Haiku 照抄原话时会把 “ ” 写成 "，使 JSON 损坏。
+    英文的撇号（God’s、overcomers’）不是引号，保留。
+    """
+    s = s or ""
+    out: list[str] = []
+    straight_open = False
+    single_open = False
+    for i, c in enumerate(s):
+        if c == '"':
+            straight_open = not straight_open
+            c = "「" if straight_open else "」"
+        elif c == "\u201c":
+            c = "「"
+        elif c == "\u201d":
+            c = "」"
+        elif c == "\u2018":
+            single_open = True
+            c = "『"
+        elif c == "\u2019":
+            after_latin = i > 0 and s[i - 1].isascii() and s[i - 1].isalnum()
+            before_latin = i + 1 < len(s) and s[i + 1].isascii() and s[i + 1].isalnum()
+            if not after_latin or (single_open and not before_latin):
+                single_open = False
+                c = "』"
+        out.append(c)
+    return "".join(out)
+
+
+def _normalize_en(s: str) -> str:
+    """英文比对用：去引号、统一撇号、小写、合并空白。"""
+    t = re.sub("[「」『』]", "", _unify_quotes(s)).replace("\u2019", "'")
+    return " ".join(t.lower().split())
+
+
+def _words_en(s: str) -> set[str]:
+    """英文问题 / 证据里的词（小写、去标点；God's 算一个词）。"""
+    return set(re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)*", _normalize_en(s)))
 
 
 def _normalize(s: str) -> str:
@@ -157,6 +264,13 @@ def _in_excluded_word(text: str, pos: int, term: str) -> bool:
     return False
 
 
+# 证据核查时要去掉的词（统一写法后，长词在前）
+_EVIDENCE_STRIP: list[str] = sorted(
+    {_normalize(w) for w in [*NORM_NAME_TITLES, *NON_PROGRESSION, *NEUTRAL]} - {""},
+    key=lambda w: (-len(w), w),
+)
+
+
 def _candidate(title: str) -> dict:
     return {"title": title, "names": list(TITLE_NAMES.get(title, []))}
 
@@ -181,7 +295,7 @@ def prefilter(question: str) -> dict | None:
     本地预筛：
     - 无中日韩文字 → 视为英文：{"lang":"en","candidates": 全部文章}（不分组）
     - 中文：在统一写法后的问题中找词条（长词优先，同长度从左到右，已被覆盖的位置不再匹配）；
-      无命中 → None；有 →
+      无命中 → None；去掉词条和标点后没有剩余文字（只输入了词条，没有问什么）→ None；有 →
       {"lang":"zh","traditional":bool,
        "groups":[{"term":原词条,"default":[title],"related":[title,...]}],  # 按在问题中出现的先后
        "candidates":[{"title","names"}]}                                    # 各组 title 去重合并
@@ -220,7 +334,14 @@ def prefilter(question: str) -> dict | None:
     if not hits:
         return None
 
+    rest = "".join(c for c, used in zip(q_norm, covered) if not used)
+    if not _PUNCT_SPACE_RE.sub("", rest):
+        return None
+
     hits.sort(key=lambda h: h[0])
+    followers = {_normalize(t) for t in FOLLOWER_TERMS}
+    ends = {pos + len(norm) for pos, norm in hits if norm not in followers}
+    hits = [(pos, norm) for pos, norm in hits if norm not in followers or pos not in ends]
     groups: list[dict] = []
     titles: list[str] = []
     for _pos, norm in hits:
@@ -263,11 +384,68 @@ def _format_candidates(candidates: list[dict], groups: list[dict] | None = None)
     return "\n".join(lines)
 
 
+def check_subject(subject: Any) -> str:
+    """核查 Haiku 判断的「是什么在发展」。有效 → ""；无效 → 原因。"""
+    if isinstance(subject, str) and subject.strip() == PROGRESSION_SUBJECT:
+        return ""
+    return f"发展的主体不是「{PROGRESSION_SUBJECT}」：{subject!r}"
+
+
+def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
+    """
+    核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
+    - 必须是非空字符串，且出现在用户问题里（中文按统一写法做子串比对；
+      英文看每个词是否都在问题里，不要求连续——Haiku 摘英文时偶尔会颠倒词序）；
+    - 不可含 EVIDENCE_BLOCK / EVIDENCE_BLOCK_EN 的词（问历史、生平、近况）；
+    - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字；
+    - 英文：去掉 NEUTRAL_EN、NON_PROGRESSION_EN 后必须还有剩余的字母或数字。
+    """
+    if not isinstance(evidence, str) or not evidence.strip():
+        return "没有证据"
+
+    if lang == "en":
+        ev = _normalize_en(evidence)
+        words = _words_en(evidence)
+        if not words:
+            return "没有证据"
+        if not words <= _words_en(question):
+            return "证据不在问题里"
+        for word in EVIDENCE_BLOCK_EN:
+            if re.search(rf"\b{re.escape(word)}\b", ev):
+                return f"证据含「{word}」"
+        if not re.search(r"[a-z0-9]", _EVIDENCE_STRIP_EN_RE.sub(" ", ev)):
+            return "证据没有问进展的意思"
+        return ""
+
+    ev = _normalize(evidence)
+    if not _PUNCT_SPACE_RE.sub("", ev):
+        return "没有证据"
+    q_norm = _normalize(question)
+    if ev not in q_norm:
+        lead = next((w for w in EVIDENCE_LEADING if ev.startswith(w)), "")
+        ev = ev[len(lead):]
+        if not lead or not ev or ev not in q_norm:
+            return "证据不在问题里"
+
+    for word in EVIDENCE_BLOCK:
+        if _normalize(word) in ev:
+            return f"证据含「{word}」"
+
+    # 用空格占位，免得去掉一个词后前后的字拼成别的词
+    rest = ev
+    for word in _EVIDENCE_STRIP:
+        rest = rest.replace(word, " ")
+    rest = _YEAR_RE.sub(" ", rest)
+    if not _PUNCT_SPACE_RE.sub("", rest):
+        return "证据没有问进展的意思"
+    return ""
+
+
 async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
     """
     用 Haiku 判断是否在问「在职事中的进展」。
-    返回 {"titles","remaining","truncated","usage","lang","traditional"}；
-    不是进展问题、或任何异常 / 解析失败 / 超时 → None（调用方照原流程）。
+    返回 {"titles","remaining","truncated","evidence","usage","lang","traditional"}；
+    不是进展问题、证据核查不通过、或任何异常 / 解析失败 / 超时 → None（调用方照原流程）。
     """
     try:
         from back_qa.qa.prompts import ORGANIC_ADVANCE_DETECTION
@@ -280,7 +458,7 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
 
         prompt = ORGANIC_ADVANCE_DETECTION.format(
             candidates=_format_candidates(candidates, pre.get("groups")),
-            question=question,
+            question=_unify_quotes(question),
         )
         raw, usage = await asyncio.wait_for(
             call_llm(prompt, STEP3_MODEL, 0, JUDGE_MAX_TOKENS),
@@ -294,6 +472,18 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
 
         if parsed.get("is_progression") is not True:
             return None
+
+        reason = check_subject(parsed.get("progression_subject"))
+        if reason:
+            logger.info("[QA] 进展判断 不是进展：%s question=%s", reason, question[:80])
+            return None
+
+        evidence = parsed.get("progression_evidence")
+        reason = check_evidence(question, evidence, pre.get("lang", "zh"))
+        if reason:
+            logger.info("[QA] 进展判断 证据无效：%s evidence=%r question=%s", reason, evidence, question[:80])
+            return None
+        evidence = evidence.strip()
 
         raw_titles = parsed.get("titles") or []
         if not isinstance(raw_titles, list):
@@ -314,13 +504,14 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
         remaining = str(remaining).strip() if isinstance(remaining, str) else ""
 
         logger.info(
-            "[QA] 进展判断命中 titles=%s truncated=%s remaining=%s",
-            titles, truncated, remaining[:80],
+            "[QA] 进展判断命中 titles=%s evidence=%s truncated=%s remaining=%s",
+            titles, evidence, truncated, remaining[:80],
         )
         return {
             "titles": titles,
             "remaining": remaining,
             "truncated": truncated,
+            "evidence": evidence,
             "usage": usage,
             "lang": pre.get("lang", "zh"),
             "traditional": bool(pre.get("traditional", False)),
