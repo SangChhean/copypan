@@ -59,10 +59,11 @@ class FakeLLM:
         return self.reply, {"fake_usage": True}
 
 
-def _reply(is_prog: bool, titles: list[str], remaining: str = "", evidence: str = "如何发展") -> str:
+def _reply(is_prog: bool, titles: list[str], remaining: str = "", evidence: str = "如何发展",
+           subject: str | None = "职事中的看见") -> str:
     return json.dumps(
         {
-            "is_progression": is_prog, "titles": titles,
+            "progression_subject": subject, "is_progression": is_prog, "titles": titles,
             "progression_evidence": evidence, "remaining_question": remaining,
         },
         ensure_ascii=False,
@@ -485,7 +486,9 @@ class EvidenceTest(unittest.TestCase):
 
     def test_missing_field(self):
         q = "神的经纶在职事中如何发展？"
-        llm = FakeLLM(json.dumps({"is_progression": True, "titles": ["神的经纶"]}, ensure_ascii=False))
+        llm = FakeLLM(json.dumps(
+            {"progression_subject": "职事中的看见", "is_progression": True, "titles": ["神的经纶"]}, ensure_ascii=False
+        ))
         self.assertIsNone(asyncio.run(oa.judge(q, oa.prefilter(q), llm)))
 
     def test_valid(self):
@@ -555,6 +558,47 @@ class EvidenceTest(unittest.TestCase):
     def test_english_whole_word_only(self):
         # 「a」「in」「on」等只按整词去掉，不拆开别的词
         self.assertEqual(oa.check_evidence("What gains and changes?", "gains", "en"), "")
+
+
+class SubjectTest(unittest.TestCase):
+    """is_progression=true 时，发展的主体必须正好是「职事中的看见」。"""
+
+    def test_subject(self):
+        q = "神的经纶在职事中如何发展？"
+        pre = oa.prefilter(q)
+        for subject in ("事物本身", "人物经历", "实际情况", "圣经启示", "其他", "职事", "", None):
+            with self.subTest(subject=subject):
+                with self.assertLogs("qa", level="INFO") as logs:
+                    self.assertIsNone(
+                        asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, ["神的经纶"], subject=subject))))
+                    )
+                self.assertTrue(any("发展的主体不是" in line for line in logs.output))
+        res = asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, ["神的经纶"]))))
+        self.assertEqual(res["titles"], ["神的经纶"])
+
+
+class EvidenceBlockTest(unittest.TestCase):
+    """证据含历史、生平、近况的词 → 无效（即使 Haiku 说主体是职事中的看见）。"""
+
+    def test_block(self):
+        for q, ev, word in (
+            ("召会的历史是怎样发展过来的？", "历史是怎样发展过来的", "历史"),
+            ("召會的歷史是怎樣發展過來的？", "歷史是怎樣發展過來的", "历史"),
+            ("倪弟兄一生的事奉经历了哪些阶段？", "一生的事奉经历了哪些阶段", "一生"),
+            ("倪弟兄的生平和事奉有哪些阶段？", "生平和事奉有哪些阶段", "生平"),
+            ("召会近几年如何发展？", "近几年如何发展", "近几年"),
+            ("召会最近有什么进展？", "最近有什么进展", "最近"),
+            ("召会这几年有什么进展？", "这几年有什么进展", "这几年"),
+            ("How did the history of the church develop?", "history of the church develop", "history"),
+            ("How has the church developed recently?", "developed recently", "recently"),
+            ("How has the church grown in recent years?", "grown in recent years", "in recent years"),
+            ("How did his life story develop?", "life story develop", "life story"),
+            ("How does the biography of Watchman Nee develop?", "biography of Watchman Nee develop", "biography"),
+        ):
+            with self.subTest(q=q):
+                pre = oa.prefilter(q)
+                self.assertEqual(oa.check_evidence(q, ev, pre["lang"]), f"证据含「{word}」")
+                self.assertIsNone(asyncio.run(oa.judge(q, pre, FakeLLM(_reply(True, ["召会"], evidence=ev)))))
 
 
 class QuotesTest(unittest.TestCase):

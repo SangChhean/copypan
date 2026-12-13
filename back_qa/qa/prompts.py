@@ -390,6 +390,16 @@ ORGANIC_ADVANCE_DETECTION = """你是一位熟悉倪柝声弟兄与李常受弟�
 判断用户是否在问某篇候选文章所讲的那项真理「在职事中的进展、发展、脉络、各阶段的推进，或前后（倪弟兄与李弟兄、早期与晚期）的不同」，
 并选出文章。
 
+先判断「是什么在发展、推进、变化」，填入 progression_subject，只能是以下之一，原样照抄：
+   - 职事中的看见：倪柝声弟兄、李常受弟兄职事中对这项真理的看见、讲法、认识如何推进
+   - 事物本身：这件事物本身的历史、过程、形成、次序（如「主恢复在中国的发展历史」）
+   - 人物经历：某人的生平、经历、工作历程（如「李弟兄早年的事奉经历」）
+   - 实际情况：个人或召会的实际情况、工作、人数、开展（如「我们区福音的开展情况」）
+   - 圣经启示：圣经中的记载或启示（如「从旧约到新约，神的经纶如何逐步启示」）
+   - 其他：不属于以上各类，或根本没有问什么在发展
+只有 progression_subject 为「职事中的看见」才可能是进展；其余一律 is_progression 为 false。
+问题里提到倪弟兄、李弟兄或「阶段」「发展」，不等于就是「职事中的看见」，要看真正在发展的是什么。
+
 判断规则：
 1. 必须是明确在问这项真理在倪柝声弟兄、李常受弟兄职事中的进展（各阶段的推进、发展、前后的不同、变化、加深），才算；
    拿不准时一律 is_progression 为 false。「进展」「发展」「脉络」「推进」等字只是参考，以语义为准。
@@ -411,6 +421,8 @@ ORGANIC_ADVANCE_DETECTION = """你是一位熟悉倪柝声弟兄与李常受弟�
      · 问这项真理本身的阶段、步骤或过程（如「生命的长大有哪些阶段」「神的国如何发展到终极完成」）
      · 问圣经中的进展（如「从旧约到新约，神的经纶如何逐步启示」）
      · 问历史事件或运动的发展（如「主恢复在中国的发展历史」）
+     · 问事物本身的历史，而不是职事对这项真理的看见如何推进
+     · 问人物的生平、经历、工作历程（如「李弟兄早年的事奉经历」）
      · 问倪弟兄、李弟兄以外其他人的看见如何发展（如「宾路易师母对得胜者的看见如何发展」）
      · 问个人或信徒经历上的进展、成长（如「我怎样在生命上有进展」「得胜者如何在召会中成长」）
      · 问研究进展的意义或原因（如「为什么要研究神的经纶的进展」）
@@ -443,24 +455,28 @@ ORGANIC_ADVANCE_DETECTION = """你是一位熟悉倪柝声弟兄与李常受弟�
 
 ## 输出格式
 只输出 JSON，不输出其他任何内容：
-{{"is_progression": true, "titles": ["..."], "progression_evidence": "...", "remaining_question": ""}}
+{{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["..."], "progression_evidence": "...", "remaining_question": ""}}
 
 ## 示例
-- 「神的经纶在职事中如何发展？」→ {{"is_progression": true, "titles": ["神的经纶"], "progression_evidence": "在职事中如何发展", "remaining_question": ""}}
-- 「生命在职事中的进展」→ {{"is_progression": true, "titles": ["生命的认识"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}（默认）
-- 「基督的身体在职事中的进展」→ {{"is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}
-- 「圣经在职事中的进展」→ {{"is_progression": true, "titles": ["圣经—神的话"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}
-- 「倪文集和李文集对基督的身体的讲法有什么不同？」→ {{"is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "讲法有什么不同", "remaining_question": ""}}
-- 「神的经纶在职事中如何发展？它和神的分赐有什么关系？」→ {{"is_progression": true, "titles": ["神的经纶"], "progression_evidence": "在职事中如何发展", "remaining_question": "神的经纶和神的分赐有什么关系？"}}
-- 「基督的身体在职事中如何发展？身体的一又是什么意思？」→ {{"is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "在职事中如何发展", "remaining_question": "基督身体的一是什么意思？"}}
-- 「How did the truth of God's economy develop in the ministry?」→ {{"is_progression": true, "titles": ["神的经纶"], "progression_evidence": "develop in the ministry", "remaining_question": ""}}
-- 「What is God's economy in the ministry?」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
-- 「什么是神的经纶？」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
-- 「得胜者」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
-- 「如何作得胜者？」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
-- 「职事信息里哪里说到神的经纶？」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
-- 「倪文集和李文集中如何讲基督的身体？」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
-- 「李弟兄晚年怎样讲得胜者？」→ {{"is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}"""
+- 「神的经纶在职事中如何发展？」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["神的经纶"], "progression_evidence": "在职事中如何发展", "remaining_question": ""}}
+- 「生命在职事中的进展」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["生命的认识"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}（默认）
+- 「基督的身体在职事中的进展」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}
+- 「圣经在职事中的进展」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["圣经—神的话"], "progression_evidence": "在职事中的进展", "remaining_question": ""}}
+- 「倪文集和李文集对基督的身体的讲法有什么不同？」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "讲法有什么不同", "remaining_question": ""}}
+- 「神的经纶在职事中如何发展？它和神的分赐有什么关系？」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["神的经纶"], "progression_evidence": "在职事中如何发展", "remaining_question": "神的经纶和神的分赐有什么关系？"}}
+- 「基督的身体在职事中如何发展？身体的一又是什么意思？」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["基督生机的身体"], "progression_evidence": "在职事中如何发展", "remaining_question": "基督身体的一是什么意思？"}}
+- 「How did the truth of God's economy develop in the ministry?」→ {{"progression_subject": "职事中的看见", "is_progression": true, "titles": ["神的经纶"], "progression_evidence": "develop in the ministry", "remaining_question": ""}}
+- 「What is God's economy in the ministry?」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「什么是神的经纶？」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「得胜者」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「如何作得胜者？」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「职事信息里哪里说到神的经纶？」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「倪文集和李文集中如何讲基督的身体？」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「李弟兄晚年怎样讲得胜者？」→ {{"progression_subject": "其他", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「主恢复在中国的发展历史」→ {{"progression_subject": "事物本身", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「李弟兄早年的事奉经历」→ {{"progression_subject": "人物经历", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「我们区福音的开展情况」→ {{"progression_subject": "实际情况", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}
+- 「从旧约到新约，神的经纶如何逐步启示？」→ {{"progression_subject": "圣经启示", "is_progression": false, "titles": [], "progression_evidence": "", "remaining_question": ""}}"""
 
 # ---------------------------------------------------------------------------
 # 版本信息（供调试与 readiness 接口引用）

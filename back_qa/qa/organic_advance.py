@@ -79,6 +79,13 @@ NEUTRAL: list[str] = [
     "请", "一下", "关于", "对于", "在", "中", "里", "和", "与", "及", "对", "吗", "呢",
 ]
 
+# 证据里出现任一就判无效：问的是历史、生平或近况，不是职事中的看见如何推进（宁可走正常问答）
+EVIDENCE_BLOCK: list[str] = ["历史", "一生", "生平", "近几年", "最近", "这几年"]
+EVIDENCE_BLOCK_EN: list[str] = ["history", "life story", "biography", "recently", "in recent years"]
+
+# Haiku 判断的「是什么在发展」（progression_subject）：只有这一类才可能是进展
+PROGRESSION_SUBJECT = "职事中的看见"
+
 # 英文：只表示范围、人物的词（整词匹配、不区分大小写，先长后短；所有格 's 一并去掉）
 NEUTRAL_EN: list[str] = [
     "in the ministry", "the ministry", "ministry",
@@ -367,11 +374,19 @@ def _format_candidates(candidates: list[dict], groups: list[dict] | None = None)
     return "\n".join(lines)
 
 
+def check_subject(subject: Any) -> str:
+    """核查 Haiku 判断的「是什么在发展」。有效 → ""；无效 → 原因。"""
+    if isinstance(subject, str) and subject.strip() == PROGRESSION_SUBJECT:
+        return ""
+    return f"发展的主体不是「{PROGRESSION_SUBJECT}」：{subject!r}"
+
+
 def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     """
     核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
     - 必须是非空字符串，且出现在用户问题里（中文按统一写法做子串比对；
       英文看每个词是否都在问题里，不要求连续——Haiku 摘英文时偶尔会颠倒词序）；
+    - 不可含 EVIDENCE_BLOCK / EVIDENCE_BLOCK_EN 的词（问历史、生平、近况）；
     - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字；
     - 英文：去掉 NEUTRAL_EN、NON_PROGRESSION_EN 后必须还有剩余的字母或数字。
     """
@@ -385,6 +400,9 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
             return "没有证据"
         if not words <= _words_en(question):
             return "证据不在问题里"
+        for word in EVIDENCE_BLOCK_EN:
+            if re.search(rf"\b{re.escape(word)}\b", ev):
+                return f"证据含「{word}」"
         if not re.search(r"[a-z0-9]", _EVIDENCE_STRIP_EN_RE.sub(" ", ev)):
             return "证据没有问进展的意思"
         return ""
@@ -394,6 +412,10 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
         return "没有证据"
     if ev not in _normalize(question):
         return "证据不在问题里"
+
+    for word in EVIDENCE_BLOCK:
+        if _normalize(word) in ev:
+            return f"证据含「{word}」"
 
     # 用空格占位，免得去掉一个词后前后的字拼成别的词
     rest = ev
@@ -435,6 +457,11 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
             return None
 
         if parsed.get("is_progression") is not True:
+            return None
+
+        reason = check_subject(parsed.get("progression_subject"))
+        if reason:
+            logger.info("[QA] 进展判断 不是进展：%s question=%s", reason, question[:80])
             return None
 
         evidence = parsed.get("progression_evidence")

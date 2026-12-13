@@ -84,9 +84,10 @@ async def main(cases_path: Path = CASES_PATH) -> None:
                         continue
                     evidence = parsed.get("progression_evidence")
                     print(f"  haiku 判断: is_progression={parsed.get('is_progression')} titles={parsed.get('titles')}")
+                    print(f"  subject: {parsed.get('progression_subject')!r}")
                     print(f"  evidence: {evidence!r}")
                     if parsed.get("is_progression") is True:
-                        reason = oa.check_evidence(q, evidence, pre["lang"])
+                        reason = oa.check_subject(parsed.get("progression_subject")) or oa.check_evidence(q, evidence, pre["lang"])
                         print(f"  核查: {'无效：' + reason if reason else '有效'}")
                     else:
                         print("  核查: 不需要（Haiku 判断不是进展）")
