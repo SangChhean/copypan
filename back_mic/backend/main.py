@@ -432,6 +432,10 @@ app.include_router(progress_outline_entry_router)
 app.include_router(roundtable_router)
 # KG-RAG 测试工作台（仅管理员）
 app.include_router(kg_rag_router)
+# 【纲目加强要求·测试开关】.env 设 PROMPT_AB_USERS 才起作用；没设时中间件直接放行
+import prompt_ab_test  # noqa: E402
+app.add_middleware(prompt_ab_test.UserMiddleware)
+app.include_router(prompt_ab_test.make_router())
 # PanAI 新测试台（/api/t35test）已拆到独立后端 main_t35test.py（端口 8001），不在主站进程里跑
 app.include_router(feast_router)
 

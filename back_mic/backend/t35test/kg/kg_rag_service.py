@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """KgRagService：编排 Step 1→5 全流程与检索/预览。"""
+import prompt_ab_test  # 【纲目加强要求·测试开关】.env 设 PROMPT_AB_TEST=1 才起作用
 import asyncio
 import hashlib
 import json
@@ -1781,7 +1782,7 @@ class KgRagService:
         if current_effort():  # 【4.0】思考程度「低」生成的纲目另存一份，不和预设「中」的互相读到
             cache_key += f":effort-{current_effort()}"
         skip_cache = bool(p.get("skip_cache"))
-        if self.redis and not skip_cache:
+        if self.redis and not skip_cache and not prompt_ab_test.enabled():
             try:
                 cached_raw = self.redis.get(cache_key)
                 if cached_raw:
@@ -2610,6 +2611,34 @@ class KgRagService:
                     f"in={sn5['input_tokens']} out={sn5['output_tokens']} cost_usd≈{sn5['cost_usd']}"
                 )
             result["steps"]["step5"] = s5
+
+            # 【纲目加强要求·测试开关】同一份 Prompt 换上新指令，后台再生成一份 B（只存档，不影响页面上的 A）
+            if prompt_ab_test.enabled() and result.get("answer"):
+                _ab_model = used_model
+                _ab_temp = p["temperature"]
+                prompt_ab_test.schedule_b(
+                    version="4.0",
+                    prompt_type=prompt_type,
+                    prompt_a=step5_prompt,
+                    answer_a=result["answer"],
+                    model=_ab_model,
+                    call=lambda _pr: _call_kg_rag_llm(
+                        _pr, _ab_model, temperature=_ab_temp,
+                        max_tokens=_max_tokens_for_model(_ab_model, 4096), system=None, diag_step="step5",
+                    ),
+                    meta={
+                        "query": query,
+                        "outline_nature": outline_nature,
+                        "burden_description": burden_description,
+                        "revelation": list(revelation),
+                        "experience": list(experience),
+                        "practice": list(practice),
+                        "inner": list(inner),
+                        "key_verses": list(manual_key_verses or []),
+                    },
+                    skeleton=skeleton,
+                    postprocess=strip_outline_tail,
+                )
 
             # 仅当发生过重试/降级（即首次调用没有直接成功）才记一条降级事件，
             # 首次即成功的正常路径不产生任何降级记录。
