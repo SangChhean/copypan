@@ -421,7 +421,12 @@
 import { ref, nextTick, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import AnswerBody from './AnswerBody.vue'
-import { parseOaAnswer, stripOaMarks } from '../utils/organicOutline'
+import {
+  briefOaText,
+  parseOaAnswer,
+  stripOaMarks,
+  textForEnTranslation,
+} from '../utils/organicOutline'
 import { message } from 'ant-design-vue'
 import BibleMessage from './BibleMessage.vue'
 import { AuthExpiredError, authFetch, clearAuth, getToken, isTokenExpired, handleUnauthorized } from '@/utils/auth'
@@ -1090,13 +1095,14 @@ async function switchLang(msg, lang, { auto = false } = {}) {
     uiLang.value = lang
     return
   }
+  const requestText = lang === 'en' ? textForEnTranslation(msg.answer) : stripOaMarks(msg.answer)
   msg.translating = true
   try {
     const res = await authFetch('/api/qa/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        text: keepHead ? oa.tail : stripOaMarks(msg.answer),
+        text: keepHead ? oa.tail : requestText,
         sources: msg.sources || [],
         target_lang: lang,
         question: msg.question || '',
@@ -1753,7 +1759,8 @@ async function runQaStream({ assistantMsg, userMsgId, finalQuestion, historySnap
     if (recordHistory) {
       history.value.push({
         question: finalQuestion,
-        answer: stripOaMarks(r.answer),
+        // 纲目很长，历史里只带简要
+        answer: briefOaText(r.answer),
       })
       history.value = history.value.slice(-3)
     }

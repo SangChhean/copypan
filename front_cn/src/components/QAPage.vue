@@ -372,7 +372,12 @@
 import { ref, nextTick, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import AnswerBody from './AnswerBody.vue'
-import { parseOaAnswer, stripOaMarks } from '../utils/organicOutline'
+import {
+  briefOaText,
+  parseOaAnswer,
+  stripOaMarks,
+  textForEnTranslation,
+} from '../utils/organicOutline'
 import { message } from 'ant-design-vue'
 import BibleMessage from './BibleMessage.vue'
 import { AuthExpiredError, authFetch, clearAuth, getToken, getUsername, isAdmin } from '@/utils/auth.js'
@@ -1051,7 +1056,7 @@ async function switchLang(msg, lang) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        text: stripOaMarks(msg.answer),
+        text: lang === 'en' ? textForEnTranslation(msg.answer) : stripOaMarks(msg.answer),
         sources: msg.sources || [],
         target_lang: lang,
         question: msg.question || '',
@@ -1596,7 +1601,8 @@ async function submit() {
     // 存补全后的问句，便于下一轮从 history 提取书名再做追问补全（气泡仍用上面的 q）
     history.value.push({
       question: finalQuestion,
-      answer: stripOaMarks(r.answer),
+      // 纲目很长，历史里只带简要
+      answer: briefOaText(r.answer),
     })
     history.value = history.value.slice(-3)
     await nextTick()
