@@ -36,6 +36,9 @@ app.add_middleware(
 )
 
 app.include_router(t35test_router)
+# 【纲目加强要求·测试开关】.env 设 PROMPT_AB_USERS 才起作用；没设时中间件直接放行
+import prompt_ab_test  # noqa: E402
+app.add_middleware(prompt_ab_test.UserMiddleware)
 
 
 # 【并发】调用模型、查 ES、排版等都用 asyncio.to_thread 丢到背景线程执行，每次模型调用会占一条线程直到回来（生成纲目常要一两分钟）。
