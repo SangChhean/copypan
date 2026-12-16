@@ -63,12 +63,13 @@
                 <a-spin size="small" />
                 <span class="qa-loading-text">{{ assistantLoadingText(msg) }}</span>
               </div>
-              <div
-                class="qa-answer-body"
+              <AnswerBody
                 :class="{ 'qa-answer-fade': msg.currentLang !== 'zh' }"
                 :key="msg.currentLang"
-                v-html="renderAnswer(displayAnswer(msg))"
-              ></div>
+                :text="displayAnswer(msg)"
+                :expanded="msg.oaExpanded"
+                @toggle="toggleOaFold(msg, $event)"
+              />
               <!-- 生机关联的进展（混合）：纲目已显示，其余问题仍在生成 -->
               <div v-if="msg.oaPending && msg.streaming" class="qa-loading qa-loading--after-oa">
                 <a-spin size="small" />
@@ -370,7 +371,13 @@
 <script setup>
 import { ref, nextTick, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { marked } from 'marked'
+import AnswerBody from './AnswerBody.vue'
+import {
+  briefOaText,
+  parseOaAnswer,
+  stripOaMarks,
+  textForEnTranslation,
+} from '../utils/organicOutline'
 import { message } from 'ant-design-vue'
 import BibleMessage from './BibleMessage.vue'
 import { AuthExpiredError, authFetch, clearAuth, getToken, getUsername, isAdmin } from '@/utils/auth.js'
@@ -798,29 +805,9 @@ function newConversation() {
   window.location.reload()
 }
 
-function renderAnswer(text) {
-  if (!text) return ''
-  let body = text
-  if (body.includes('【引用书目】')) {
-    body = body.split('【引用书目】')[0]
-  }
-  if (body.includes('[References]')) {
-    body = body.split('[References]')[0]
-  }
-  let html = marked.parse(body.trim())
-  html = html.replace(/【核心要点】/g, '<span class="qa-key-point">【核心要点】</span>')
-  // 匹配引用编号：右引号（中英文，含直引号与弯引号 \u201d\u2019）后可跟空白/逗号/句号，再跟 1～2 位数字
-  html = html.replace(
-    /([」"'"\u201d\u2019\u0022\u0027])([\s.,]*?)(\d{1,2})(?!\d)/g,
-    (match, quote, punct, num) => {
-      return `${quote}${punct}<sup class="qa-cite-num">${num}</sup>`
-    }
-  )
-  // 句末标点后紧跟数字（无引号）；(?<!\d) 降低 3.14 类小数误匹配
-  html = html.replace(/(?<!\d)([.!?。！？])(\d{1,2})(?!\d)/g, (match, punct, num) => {
-    return `${punct}<sup class="qa-cite-num">${num}</sup>`
-  })
-  return html
+/** 生机关联的进展：展开 / 收起第 i 篇（每条回答各自记住） */
+function toggleOaFold(msg, i) {
+  msg.oaExpanded[i] = !msg.oaExpanded[i]
 }
 
 /** 当前气泡应展示的 answer（按 currentLang 选） */
@@ -905,7 +892,7 @@ async function toggleTTS(msg, engine = 'google') {
   else rawText = msg.answer || '' // 简体和繁体都读简体原文
   console.log('[TTS] msg.id:', msg.id, 'currentLang:', msg.currentLang, 'answer前20:', (msg.answer || '').substring(0, 20), 'zh_tw:', msg.translatedAnswers?.zh_tw?.answer?.substring(0, 20))
 
-  const plainText = await prepareTextForTTS(rawText, lang)
+  const plainText = await prepareTextForTTS(stripOaMarks(rawText), lang)
   if (!plainText || ttsMsgId.value !== currentMsgId) {
     if (ttsMsgId.value === currentMsgId) ttsMsgId.value = null
     return
@@ -1069,7 +1056,7 @@ async function switchLang(msg, lang) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        text: msg.answer || '',
+        text: lang === 'en' ? textForEnTranslation(msg.answer) : stripOaMarks(msg.answer),
         sources: msg.sources || [],
         target_lang: lang,
         question: msg.question || '',
@@ -1350,6 +1337,8 @@ async function submit() {
     /** 生机关联的进展：命中的文章标题；oaPending=纲目已显示、其余问题尚未开始输出 */
     oaTitles: null,
     oaPending: false,
+    /** 各篇纲目是否已展开 { [第几篇]: true } */
+    oaExpanded: {},
   }
   messages.value.push(assistantMsg)
 
@@ -1612,7 +1601,8 @@ async function submit() {
     // 存补全后的问句，便于下一轮从 history 提取书名再做追问补全（气泡仍用上面的 q）
     history.value.push({
       question: finalQuestion,
-      answer: r.answer || '',
+      // 纲目很长，历史里只带简要
+      answer: briefOaText(r.answer),
     })
     history.value = history.value.slice(-3)
     await nextTick()
@@ -1634,7 +1624,7 @@ async function submitFeedback(msg, rating) {
       body: JSON.stringify({
         request_id: msg.request_id || '',
         question: msg.question || '',
-        answer: msg.answer || '',
+        answer: stripOaMarks(msg.answer),
         rating,
       }),
     })
@@ -1652,7 +1642,10 @@ async function copyAnswer(msg) {
   try {
     const rawAnswer = displayAnswer(msg)
     const srcs = displaySources(msg)
-    const cleanAnswer = stripAnswerPlain(cutBibliography(rawAnswer || ''))
+    // 纲目一律复制全文（不论是否展开），原样保留正文里的【】出处；其余正文照旧清洗
+    const { head, tail } = parseOaAnswer(rawAnswer)
+    const outlineText = stripOaMarks(head).replace(/^#{1,6}\s/gm, '').replace(/\n{2,}/g, '\n')
+    const cleanAnswer = [outlineText, stripAnswerPlain(cutBibliography(tail))].filter(Boolean).join('\n')
     const sourcesHeader = msg.currentLang === 'en' ? 'References' : '【引用书目】'
     const sourcesText = srcs && srcs.length
       ? `\n\n${sourcesHeader}\n` + srcs.join('\n')

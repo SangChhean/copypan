@@ -13,6 +13,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -72,9 +73,9 @@ def _reply(is_prog: bool, titles: list[str], remaining: str = "", evidence: str 
 
 class DataLoadingTest(unittest.TestCase):
     def test_counts(self):
-        self.assertEqual(len(oa.ENTRIES), 143)
+        self.assertEqual(len(oa.ENTRIES), 146)
         self.assertEqual(len({e["title"] for e in oa.ENTRIES}), 83)
-        self.assertEqual(len({e["name"] for e in oa.ENTRIES}), 143)
+        self.assertEqual(len({e["name"] for e in oa.ENTRIES}), 146)
         self.assertEqual(len(oa.ALL_TITLES), 83)
 
     def test_each_name_one_title(self):
@@ -708,10 +709,11 @@ class FormatArticlesTest(unittest.TestCase):
         self.assertTrue(text.startswith("### 【生机关联的进展】神的经纶\n\n"))
         content_lines = [ln.rstrip() for ln in oa.TITLE_CONTENT["神的经纶"].splitlines() if ln.strip()]
         body = text.split("\n\n", 1)[1]
-        self.assertEqual(body.split("\n\n"), content_lines)
+        paras = [p for p in body.split("\n\n") if p not in (oa.OA_MORE_MARK, oa.OA_END_MARK)]
+        self.assertEqual(paras, content_lines)
         # 不存在单换行分隔的段落
         self.assertNotRegex(text, r"[^\n]\n[^\n]")
-        self.assertNotIn("---", text)
+        self.assertNotIn("\n---\n", text)
 
     def test_multiple(self):
         text = oa.format_articles(BIBLE_TITLES)
@@ -734,8 +736,85 @@ class FormatArticlesTest(unittest.TestCase):
         self.assertTrue(trad.endswith(to_traditional(oa.TRUNCATED_NOTE)))
         self.assertNotIn(oa.TRUNCATED_NOTE, trad)
 
+    def test_multiple_each_has_one_pair(self):
+        for traditional in (False, True):
+            parts = oa.format_articles(["神的经纶", "召会", "金灯台"], traditional, True).split("\n\n---\n\n")
+            self.assertEqual(len(parts), 3)
+            for part in parts:
+                self.assertEqual((part.count(oa.OA_MORE_MARK), part.count(oa.OA_END_MARK)), (1, 1))
+                self.assertLess(part.index(oa.OA_MORE_MARK), part.index(oa.OA_END_MARK))
+
     def test_unknown_title_skipped(self):
         self.assertEqual(oa.format_articles(["不存在"]), "")
+
+
+class BriefCutTest(unittest.TestCase):
+    """先显示约 1500 字简要：截断位置。"""
+
+    P = "一\u3000"
+
+    def _point(self, n):
+        return self.P + "字" * (n - 3)  # 连换行共 n 字
+
+    def test_cut_at_line_end(self):
+        lines = [self._point(500)] * 5
+        self.assertEqual(oa._brief_line_count(lines), 3)  # 正好 1500 不算超过
+        lines = [self._point(501)] * 5
+        self.assertEqual(oa._brief_line_count(lines), 2)
+
+    def test_back_to_point_line(self):
+        for tail in ("贰\u3000李常受弟兄职事第一阶段（1932-1960）", "神的建造（1964年，台北）", "第一篇\u3000教会祷告的职事"):
+            with self.subTest(tail=tail):
+                lines = [self._point(700), self._point(700), tail, tail, self._point(900)]
+                self.assertEqual(oa._brief_line_count(lines), 2)
+        self.assertEqual(oa._brief_line_count(["二十三\u3000" + "字" * 1000, "出处", self._point(900)]), 1)
+
+    def test_no_point_line(self):
+        lines = ["壹\u3000倪柝声弟兄职事", "出处" * 300, "出处" * 300, "出处" * 300]
+        self.assertEqual(oa._brief_line_count(lines), 3)
+
+    def test_first_line_too_long(self):
+        self.assertEqual(oa._brief_line_count([self._point(2000), self._point(900)]), 1)
+
+    def test_short_rest_not_cut(self):
+        self.assertEqual(oa._brief_line_count([self._point(1400), self._point(299)]), 0)
+        self.assertEqual(oa._brief_line_count([self._point(1400), self._point(300)]), 1)
+        self.assertEqual(oa._brief_line_count([self._point(1000)]), 0)
+        title = oa.ALL_TITLES[0]
+        with mock.patch.dict(oa.TITLE_CONTENT, {title: self._point(1400) + "\n" + self._point(299)}):
+            self.assertNotIn("<!--", oa.format_articles([title]))
+
+    def test_all_articles(self):
+        self.assertEqual(len(oa.ALL_TITLES), 83)
+        for title in oa.ALL_TITLES:
+            with self.subTest(title=title):
+                text = oa.format_articles([title])
+                self.assertEqual((text.count(oa.OA_MORE_MARK), text.count(oa.OA_END_MARK)), (1, 1))
+                self.assertTrue(text.endswith("\n\n" + oa.OA_END_MARK))
+                body = text.split("\n\n", 1)[1]
+                brief, rest = body[: -len(oa.OA_END_MARK)].split(oa.OA_MORE_MARK)
+                brief_lines = brief.strip("\n").split("\n\n")
+                rest_lines = rest.strip("\n").split("\n\n")
+                self.assertLessEqual(sum(len(ln) + 1 for ln in brief_lines), oa.BRIEF_CHARS)
+                self.assertRegex(brief_lines[-1], r"^[一二三四五六七八九十百]+\u3000")
+                original = [ln.rstrip() for ln in oa.TITLE_CONTENT[title].splitlines() if ln.strip()]
+                self.assertEqual(brief_lines + rest_lines, original)
+                trad = oa.format_articles([title], traditional=True)
+                self.assertEqual((trad.count(oa.OA_MORE_MARK), trad.count(oa.OA_END_MARK)), (1, 1))
+
+
+class NewTermsTest(unittest.TestCase):
+    """6 页版资料新增的 3 个触发词。"""
+
+    def test_new_terms(self):
+        for q, title in (
+            ("诸天的国的进展", "国度"),
+            ("新路的进展", "神命定的路"),
+            ("主的回来在职事中的进展", "基督的来临"),
+        ):
+            with self.subTest(q=q):
+                groups = oa.prefilter(q)["groups"]
+                self.assertEqual([g["default"] for g in groups], [[title]])
 
 
 if __name__ == "__main__":

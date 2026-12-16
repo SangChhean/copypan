@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Request, HTTPException, Depends, UploadFile, File
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sse_starlette.sse import EventSourceResponse
 
 from back_qa.qa.rate_limit import check_rate_limit, check_prompt_injection
@@ -97,8 +97,6 @@ class TranslateRequest(BaseModel):
         v = v or ""
         if not v.strip():
             raise ValueError("text 不能为空")
-        if len(v) > 20000:
-            raise ValueError("text 过长（超过 20000 字符）")
         return v
 
     @field_validator("target_lang")
@@ -108,6 +106,13 @@ class TranslateRequest(BaseModel):
         if v not in ("zh_tw", "en"):
             raise ValueError("target_lang 仅支持 zh_tw / en")
         return v
+
+    @model_validator(mode="after")
+    def validate_text_length(self):
+        # 繁体在本地转换，不限长度；英文送 Gemini，才限制
+        if self.target_lang != "zh_tw" and len(self.text) > 20000:
+            raise ValueError("text 过长（超过 20000 字符）")
+        return self
 
 
 class TTSRequest(BaseModel):

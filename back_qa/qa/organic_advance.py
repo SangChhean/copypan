@@ -48,6 +48,12 @@ JUDGE_TIMEOUT_S = float(os.environ.get("QA_ORGANIC_JUDGE_TIMEOUT", "8"))
 JUDGE_MAX_TOKENS = 400
 TRUNCATED_NOTE = "（本次最多输出 3 篇，其余词条请分开提问。）"
 
+# 先显示简要、可展开完整内容：正文里插入两个看不见的标记（前端据此折叠；英文字符，转繁体不变）
+OA_MORE_MARK = "<!--OA_MORE-->"  # 截断处：简要部分之后、展开部分之前
+OA_END_MARK = "<!--OA_END-->"    # 这篇正文最后
+BRIEF_CHARS = 1500               # 简要部分最多字数（正文纯文字，含换行，不含标题行）
+MIN_REST_CHARS = 300             # 截断后剩余不足此数 → 不截断
+
 # 词条的排除词：词条的这一处落在任一排除词之内时，这一处不算命中（排除词同样先统一写法）
 TERM_EXCLUDE: dict[str, list[str]] = {
     "信": ["信息", "相信", "书信", "信徒"],
@@ -528,16 +534,48 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
 # 3. 输出格式
 # ---------------------------------------------------------------------------
 
+# 纲目要点行：「一　」「二十三　」……（「壹　」阶段标题、信息出处、「第一篇　」目录行都不是）
+_POINT_LINE_RE = re.compile(r"[一二三四五六七八九十百]+\u3000")
+
+
+def _brief_line_count(lines: list[str]) -> int:
+    """
+    简要部分取前几行；0 = 不截断。
+    不超过 BRIEF_CHARS 的最后一整行处截断，再往前退到最近的要点行；一个要点行都没有则不退。
+    """
+    total = 0
+    cut = 0
+    for i, ln in enumerate(lines):
+        total += len(ln) + 1
+        if total > BRIEF_CHARS:
+            break
+        cut = i + 1
+    cut = max(cut, 1)  # 第一行就超过上限时也不切断行
+
+    for i in range(cut, 0, -1):
+        if _POINT_LINE_RE.match(lines[i - 1]):
+            cut = i
+            break
+
+    rest = sum(len(ln) + 1 for ln in lines[cut:])
+    return cut if rest >= MIN_REST_CHARS else 0
+
+
 def _format_one(title: str) -> str:
     content = TITLE_CONTENT[title]
     lines = [ln.rstrip() for ln in content.splitlines()]
-    body = "\n\n".join(ln for ln in lines if ln.strip())
+    lines = [ln for ln in lines if ln.strip()]
+    cut = _brief_line_count(lines)
+    if cut:
+        lines = [*lines[:cut], OA_MORE_MARK, *lines[cut:], OA_END_MARK]
+    body = "\n\n".join(lines)
     return f"### 【生机关联的进展】{title}\n\n{body}"
 
 
 def format_articles(titles: list[str], traditional: bool = False, truncated: bool = False) -> str:
     """
     纲目原文转 markdown：每篇标题行 + 各行以空行分隔；多篇以 "---" 分隔。
+    较长的篇各带一对 OA_MORE_MARK / OA_END_MARK，供前端先显示简要、可展开完整内容。
     traditional=True 时整段转繁体；truncated=True 时末尾加提示。
     """
     parts = [_format_one(t) for t in titles if t in TITLE_CONTENT]
