@@ -11,7 +11,7 @@
         @click="toggle(i)"
       >{{ expanded[i] ? labels.less : labels.more }}</button>
     </template>
-    <div v-if="parsed.tail" v-html="renderAnswer(parsed.tail)"></div>
+    <div v-if="parsed.tail" v-html="renderTail(parsed.tail)"></div>
   </div>
 </template>
 
@@ -23,7 +23,7 @@
  */
 import { computed, nextTick, ref } from 'vue'
 import { marked } from 'marked'
-import { parseOaAnswer } from '../utils/organicOutline'
+import { parseOaAnswer, splitOaSections, styleOaHtml } from '../utils/organicOutline'
 
 const props = defineProps({
   text: { type: String, default: '' },
@@ -45,10 +45,17 @@ const htmlCache = new Map()
 function renderCached(text) {
   let html = htmlCache.get(text)
   if (html === undefined) {
-    html = renderAnswer(text)
+    html = renderAnswer(text, true)
     htmlCache.set(text, html)
   }
   return html
+}
+
+/** 折叠部分之后的文字；手动翻成繁体后没有标记，整篇纲目也在这里 */
+function renderTail(text) {
+  const sections = splitOaSections(text)
+  if (!sections.some((s) => s.outline)) return renderAnswer(text)
+  return sections.map((s) => renderAnswer(s.text, s.outline)).join('<hr>')
 }
 
 async function toggle(i) {
@@ -60,7 +67,7 @@ async function toggle(i) {
   rootRef.value?.querySelector(`[data-fold="${i}"]`)?.scrollIntoView({ block: 'center' })
 }
 
-function renderAnswer(text) {
+function renderAnswer(text, outline = false) {
   if (!text) return ''
   let body = text
   if (body.includes('【引用书目】')) {
@@ -71,6 +78,7 @@ function renderAnswer(text) {
   }
   // 经节范围的「~」（如 22~27、31~40）会被当成删除线，先转义
   let html = marked.parse(body.trim().replace(/~/g, '\\~'))
+  if (outline) html = styleOaHtml(html)
   html = html.replace(/【核心要点】/g, '<span class="qa-key-point">【核心要点】</span>')
   // 匹配引用编号：右引号（中英文，含直引号与弯引号 \u201d\u2019）后可跟空白/逗号/句号，再跟 1～2 位数字
   html = html.replace(
@@ -88,6 +96,18 @@ function renderAnswer(text) {
 </script>
 
 <style scoped>
+/* 纲目层次：整篇标题 > 阶段标题 > 信息出处（只加粗）> 要点 */
+.qa-answer-body :deep(.qa-oa-title) {
+  font-size: 1.2em;
+}
+.qa-answer-body :deep(.qa-oa-stage) {
+  margin: 20px 0 12px;
+  font-size: 1.1em;
+  font-weight: 700;
+}
+.qa-answer-body :deep(.qa-oa-source) {
+  font-weight: 700;
+}
 .qa-oa-toggle {
   display: inline-block;
   min-height: 40px;
