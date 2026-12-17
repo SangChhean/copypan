@@ -151,6 +151,18 @@ def build_prompt_b(version: str, prompt_type: str, prompt_a: str) -> tuple[str, 
     return text, done
 
 
+def fix_quotes(text: str) -> str:
+    """3.0 的模型常写英文 "：每一行里成对的，按次序换成“”；一行里是单数、配不成对的，原样留着给人看。"""
+    out = []
+    for line in text.split("\n"):
+        n = line.count('"')
+        if n and n % 2 == 0:
+            parts = line.split('"')
+            line = parts[0] + "".join(("“" if i % 2 else "”") + p for i, p in enumerate(parts[1:], 1))
+        out.append(line)
+    return "\n".join(out)
+
+
 def _safe(s: str, n: int = 30) -> str:
     return re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", (s or "").strip())[:n] or "无题"
 
@@ -197,6 +209,8 @@ async def _run_b(version, prompt_type, prompt_a, answer_a, model, call, meta, sk
         answer_b = gen.strip()
         if postprocess:
             answer_b = postprocess(answer_b) or answer_b
+        if version == "3.0":
+            answer_b = fix_quotes(answer_b)
         w("纲目_B_新指令.txt", answer_b)
         info["B 用时（秒）"] = round(time.time() - t0, 1)
         info["B 用量"] = usage
