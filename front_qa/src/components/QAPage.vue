@@ -847,6 +847,8 @@ function renderAnswer(text) {
   if (body.includes('[References]')) {
     body = body.split('[References]')[0]
   }
+  // 小标题（单独一行的 **…**）与下文之间补一个空行，否则 Markdown 会把两行并成一段
+  body = body.replace(/^([ \t]*\*\*[^*\n]+\*\*[ \t]*)\r?\n(?=[^\r\n])/gm, '$1\n\n')
   let html = marked.parse(body.trim())
   html = html.replace(/【核心要点】/g, '<span class="qa-key-point">【核心要点】</span>')
   // 匹配引用编号：右引号（中英文，含直引号与弯引号 \u201d\u2019）后可跟空白/逗号/句号，再跟 1～2 位数字

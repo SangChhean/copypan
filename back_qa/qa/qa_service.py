@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-QA 四步流水线核心逻辑。
+QA 流水线核心逻辑。
 
-Step 1: 概念抽取（Opus）→ greek_terms + key_verses
-Step 2: BM25 + Dense → RRF → Reranker
-Step 3: 相关性判断（Haiku）
-Step 4: 答案生成（Sonnet，temp=0.3）
+v2.0（2026-12-20）一般问题这条路：
+  问题理解（Sonnet 5.5）→ 多路检索（多条检索句 + 原问题 + 深层词 + 字面匹配）
+  → 逐段把关（Haiku 5.5，不够则放宽重试一次）→ 生成（Sonnet 5.5）→ 引文核对（只记录）
+  各步函数在 pipeline_v2.py；经文、定向两条路照旧。
+v2.3：检索加强（篇题路、索引配额、近重复去除、按要点补缺、邻段）；
+  生成改为「排提纲 → 照提纲写」，引文与书目由程序落实（answer_v2.py）。
 
-Firewall 在 Step 1 完成后并发发起，Step 3 通过后 await。
+Firewall 与问题理解并发发起，把关通过后 await。
 """
 import asyncio
 import hashlib
@@ -100,10 +102,50 @@ def _bible_verse_sse_data(ctx: dict) -> Any:
 # ---------------------------------------------------------------------------
 # 模型常量
 # ---------------------------------------------------------------------------
-# Step1 与设计方案一致默认 Opus；长词表偶发 refusal 可观察日志；可用 QA_STEP1_MODEL 临时覆盖
-STEP1_MODEL = os.environ.get("QA_STEP1_MODEL", "claude-sonnet-4-6")
-STEP3_MODEL = "claude-haiku-4-5-20251001"
-STEP4_MODEL = "claude-sonnet-4-6"
+# v2.0（2026-12-20）：Sonnet、Haiku 都升级到 5.5；可用环境变量临时覆盖
+# STEP1_MODEL：问题理解（原 Step 1 概念抽取，经文通道仍用旧 _step1）
+# STEP3_MODEL：定向预判、逐段把关（原 Step 3）
+# STEP4_MODEL：生成
+STEP1_MODEL = os.environ.get("QA_STEP1_MODEL", "claude-sonnet-5-5")
+STEP3_MODEL = os.environ.get("QA_JUDGE_MODEL", "claude-haiku-5-5")
+STEP4_MODEL = os.environ.get("QA_STEP4_MODEL", "claude-sonnet-5-5")
+# 5.5 的思考 token 计入 max_tokens，上限要留足
+STEP4_MAX_TOKENS = int(os.environ.get("QA_STEP4_MAX_TOKENS", "16000"))
+# 生成时让 Sonnet 5.5 先想清楚论证次序再写（adaptive thinking）；设为 off 则不开
+STEP4_THINKING = os.environ.get("QA_STEP4_THINKING", "adaptive")
+STEP4_THINKING_EFFORT = os.environ.get("QA_STEP4_THINKING_EFFORT", "medium")
+# 「未找到」只缓存 1 天（答出来的仍按 QA_CACHE_TTL，默认 3 天）
+NOT_FOUND_CACHE_TTL = int(os.environ.get("QA_NOT_FOUND_TTL", "86400"))
+
+
+def _is_new_gen_model(model: str) -> bool:
+    """5.x 系列（及 opus-4-7）：不接受 temperature。"""
+    return bool(re.search(r"-5-\d", model or "")) or (model or "").startswith("claude-opus-4-7")
+
+
+def _model_extra_kwargs(model: str, temperature: float) -> dict:
+    """
+    按模型给出额外参数：
+    - 旧模型（4.6 / 4.5）：传 temperature
+    - 5.x：不传 temperature；Haiku 关掉思考（默认会思考，慢且贵）；Sonnet 用默认
+    思考参数走 extra_body，兼容服务器上较旧的 anthropic SDK。
+    """
+    if not _is_new_gen_model(model):
+        return {"temperature": temperature}
+    if "haiku" in (model or ""):
+        return {"extra_body": {"thinking": {"type": "disabled"}}}
+    return {}
+
+
+def _step4_extra_kwargs() -> dict:
+    """一般问题生成用：5.x Sonnet 打开 adaptive thinking，先排论证次序再写。"""
+    kw = _model_extra_kwargs(STEP4_MODEL, 0.3)
+    if _is_new_gen_model(STEP4_MODEL) and "haiku" not in STEP4_MODEL and STEP4_THINKING == "adaptive":
+        kw = {"extra_body": {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": STEP4_THINKING_EFFORT},
+        }}
+    return kw
 
 # 检索参数
 BM25_TOP_K = 30
@@ -174,8 +216,9 @@ async def _call_llm(
     temperature: float = 0.0,
     max_tokens: int = 1024,
     system: str = "你是一位专业、精确的助手。请严格按要求的格式输出。",
+    extra_kwargs: dict | None = None,
 ) -> tuple[str, Any]:
-    """异步调用 Claude（AsyncAnthropic）。返回 (text, usage)。"""
+    """异步调用 Claude（AsyncAnthropic）。返回 (text, usage)。extra_kwargs 给出时取代默认的模型参数。"""
     client = _get_async_claude_client()
     kwargs = dict(
         model=model,
@@ -183,11 +226,13 @@ async def _call_llm(
         system=system,
         messages=[{"role": "user", "content": prompt}],
     )
-    if not model.startswith("claude-opus-4-7"):
-        kwargs["temperature"] = temperature
+    kwargs.update(extra_kwargs if extra_kwargs is not None else _model_extra_kwargs(model, temperature))
     try:
         msg = await client.messages.create(**kwargs)
         text = _claude_message_text(msg)
+        stop = getattr(msg, "stop_reason", None)
+        if stop and stop not in ("end_turn", "stop_sequence"):
+            logger.warning("[QA] Claude stop_reason=%s model=%s max_tokens=%s", stop, model, max_tokens)
         if not text:
             blocks = getattr(msg, "content", None) or []
             logger.warning(
@@ -213,6 +258,9 @@ _PRICING: dict[str, tuple[float, float]] = {
     "claude-opus-4-7":           (5.0,  25.0),
     "claude-sonnet-4-6":         (3.0,   15.0),
     "claude-haiku-4-5-20251001": (1.0,   5.0),
+    "claude-sonnet-5-5":         (2.0,   10.0),
+    "claude-haiku-5-5":          (0.5,   2.5),
+    "claude-opus-5-5":           (4.0,   20.0),
 }
 
 def _calc_cost(model: str, usage: Any) -> float:
@@ -255,11 +303,12 @@ def _read_cache(redis_client, key: str) -> dict | None:
     return None
 
 
-def _write_cache(redis_client, key: str, value: dict) -> None:
+def _write_cache(redis_client, key: str, value: dict, ttl: int | None = None) -> None:
     if redis_client is None:
         return
     try:
-        ttl = int(os.environ.get("QA_CACHE_TTL", "259200"))
+        if ttl is None:
+            ttl = int(os.environ.get("QA_CACHE_TTL", "259200"))
         redis_client.setex(key, ttl, json.dumps(value, ensure_ascii=False))
     except Exception as e:
         logger.warning("[QA] 缓存写入失败: %s", e)
@@ -1012,6 +1061,8 @@ def _step4_build_prompt(
     firewall_doc: dict | None,
     history_context: str = "",
     graph_context: str = "",
+    understanding_block: str = "",
+    extra_rules: str = "",
 ) -> str:
     """构建 Step4 发给 Claude 的 user prompt（不含 LLM 调用）。"""
     from back_qa.qa.prompts import STEP4_ANSWER_GENERATION, FIREWALL_INSTRUCTION
@@ -1047,6 +1098,8 @@ def _step4_build_prompt(
         verse_context=key_verses_context,
         graph_context=graph_context,
         firewall_instruction=firewall_instruction,
+        understanding_block=understanding_block or "",
+        extra_rules=extra_rules or "",
     )
 
 
@@ -1171,6 +1224,8 @@ async def _step4(
     firewall_doc: dict | None,
     history_context: str = "",
     graph_context: str = "",
+    understanding_block: str = "",
+    extra_rules: str = "",
 ) -> tuple[str, list[str], float]:
     """
     返回 (answer: str, sources: list[str], cost_usd: float)。
@@ -1184,6 +1239,8 @@ async def _step4(
         firewall_doc,
         history_context=history_context,
         graph_context=graph_context,
+        understanding_block=understanding_block,
+        extra_rules=extra_rules,
     )
 
     global _last_step4_prompt
@@ -1192,7 +1249,8 @@ async def _step4(
     raw, usage = await _call_llm(
         prompt, STEP4_MODEL,
         temperature=0.3,
-        max_tokens=4096,
+        max_tokens=STEP4_MAX_TOKENS,
+        extra_kwargs=_step4_extra_kwargs(),
         system="你是一位职事信息问答助手，严格基于所提供的段落作答。回答要有清晰的主线，用原文支撑论述，不编造，不拼凑。",
     )
     cost = _calc_cost(STEP4_MODEL, usage)
@@ -1297,43 +1355,130 @@ async def _run_pipeline_until_step4(
             logger.warning("[QA] 定向查询异常，降级为完整流水线: %s", e)
             targeted = None
 
+    v2_info: dict = {}
     if not is_targeted:
-        step1_task = asyncio.create_task(_step1(question, neo4j_client, history=history))
+        # ---------------- v2.0：问题理解 → 多路检索 → 逐段把关（不够则放宽重试一次）----------------
+        from back_qa.qa import pipeline_v2 as v2
+
+        und_task = asyncio.create_task(v2.understand(question, neo4j_client, history=history))
         firewall_task = asyncio.create_task(_run_firewall(question))
 
-        step1_result = await step1_task
-        step1_snapshot = step1_result
-        total_cost += step1_result["cost_usd"]
-        concepts = step1_result["concepts"]
-        deep = step1_result["deep"]
-        greek_terms_context = step1_result["greek_terms_context"]
-        key_verses_context = step1_result["key_verses_context"]
-        graph_context = step1_result.get("graph_context", "")
-        rw = step1_result.get("rewritten_query")
-        rewritten_query = str(rw).strip() if rw else ""
-        if not rewritten_query:
-            rewritten_query = question
+        t0 = time.monotonic()
+        und = await und_task
+        v2_info["understand_ms"] = int((time.monotonic() - t0) * 1000)
+        step1_snapshot = {
+            "surface": und.get("surface", []),
+            "deep": und.get("deep", []),
+            "reasoning": und.get("intent", ""),
+        }
+        v2_info["understanding"] = {k: und.get(k) for k in (
+            "standalone_question", "intent", "shape", "surface", "ministry_terms",
+            "deep", "queries", "key_points", "failed")}
+        step1_cost = float(und.get("cost_usd", 0) or 0)
+        total_cost += step1_cost
+        concepts = und.get("concepts", [])
+        greek_terms_context = und.get("greek_terms_context", "")
+        key_verses_context = und.get("key_verses_context", "")
+        graph_context = und.get("graph_context", "")
+        rewritten_query = und.get("rewritten_query") or question
 
+        v2_params = {
+            "bm25_top_k": _bm25_top_k,
+            "dense_top_k": _dense_top_k,
+        }
+        t0 = time.monotonic()
         try:
-            passages = await _step2_with_expansion(
-                rewritten_query,
-                deep,
-                es_client,
-                bm25_top_k=_bm25_top_k,
-                dense_top_k=_dense_top_k,
-                rerank_top_n=_rerank_top_n,
-                expansion_top_n=_expansion_top_n,
-            )
+            candidates, route_stats = await v2.retrieve(und, es_client, v2_params)
         except Exception as e:
-            logger.error("[QA] Step2 检索失败: %s", e)
-            passages = []
+            logger.error("[QA-v2] 检索失败: %s", e)
+            candidates, route_stats = [], []
+        v2_info["retrieve_ms"] = int((time.monotonic() - t0) * 1000)
+        v2_info["routes"] = route_stats
+        v2_info["candidates"] = len(candidates)
 
-    if is_targeted:
+        t0 = time.monotonic()
+        jr = await v2.judge(und, candidates)
+        step3_cost = float(jr.get("cost_usd", 0) or 0)
+        kept = list(jr["keep"])
+        verdict = jr["verdict"]
+        missing = jr.get("missing", "")
+        v2_info["judge"] = {
+            "keep_idx": jr.get("keep_idx", []), "verdict": verdict,
+            "covered": jr.get("covered", []), "missing": missing, "failed": jr.get("failed", False),
+        }
+        v2_info["retried"] = False
+        seen_ids = {p.get("chunk_id") for p in candidates}
+
+        # v2.3 按判断要点补缺：没覆盖的要点逐点再找一次
+        gap_points = v2.uncovered_points(und, jr)
+        if gap_points:
+            try:
+                gap, gap_stats = await v2.retrieve_gaps(und, gap_points, es_client, seen_ids)
+            except Exception as e:
+                logger.error("[QA-v2] 补缺检索失败: %s", e)
+                gap, gap_stats = [], []
+            seen_ids |= {p.get("chunk_id") for p in gap}
+            v2_info["gap"] = {"points": gap_points, "routes": gap_stats, "candidates": len(gap)}
+            if gap:
+                und_gap = dict(und)
+                und_gap["key_points"] = gap_points
+                jg = await v2.judge(und_gap, gap)
+                step3_cost += float(jg.get("cost_usd", 0) or 0)
+                kept += jg["keep"]
+                v2_info["gap"].update({"keep_idx": jg.get("keep_idx", []), "verdict": jg["verdict"],
+                                       "missing": jg.get("missing", ""), "failed": jg.get("failed", False)})
+                if jg["keep"]:
+                    if jg["verdict"] == "够" and len(kept) >= 2:
+                        verdict, missing = "够", ""
+                    elif len(kept) >= 2:
+                        verdict = "部分够"
+                        missing = jg.get("missing", "") or missing
+
+        if len(kept) < 2:
+            # 放宽重试一次
+            v2_info["retried"] = True
+            try:
+                more, more_stats = await v2.retrieve_retry(und, question, es_client, seen_ids)
+            except Exception as e:
+                logger.error("[QA-v2] 重试检索失败: %s", e)
+                more, more_stats = [], []
+            v2_info["retry_routes"] = more_stats
+            v2_info["retry_candidates"] = len(more)
+            if more:
+                jr2 = await v2.judge(und, more)
+                step3_cost += float(jr2.get("cost_usd", 0) or 0)
+                kept += jr2["keep"]
+                v2_info["retry_judge"] = {
+                    "keep_idx": jr2.get("keep_idx", []), "verdict": jr2["verdict"],
+                    "missing": jr2.get("missing", ""), "failed": jr2.get("failed", False),
+                }
+                if jr2["verdict"] in ("够", "部分够") and len(kept) >= 2:
+                    verdict = jr2["verdict"]
+                    missing = jr2.get("missing", "")
+        if kept and verdict == "不够":
+            # 只有一两段能用：按「部分够」如实回答，不再一律「未找到」
+            verdict = "部分够"
+            missing = missing or "相关材料很少"
+        v2_info["judge_ms"] = int((time.monotonic() - t0) * 1000)
+        v2_info["verdict"] = verdict if kept else "不够"
+        v2_info["kept"] = len(kept)
+        gen_max = v2.PRACTICE_GEN_MAX if und.get("shape") == "practice" else v2.GEN_MAX_PASSAGES
+        kept, n_dup = v2._dedupe_near(kept)
+        if n_dup:
+            v2_info["dedup_kept"] = n_dup
+            v2_info["kept"] = len(kept)
+        passages = kept[:gen_max]
+        if passages:
+            t0 = time.monotonic()
+            passages, nb_stats = await v2.expand_neighbors(passages, es_client)
+            nb_stats["ms"] = int((time.monotonic() - t0) * 1000)
+            v2_info["neighbors"] = nb_stats
+        relevant = bool(passages)
+    else:
         relevant = True
         step3_cost = 0.0
-        logger.info("[QA] 定向查询，跳过 Step3")
-    else:
-        relevant, step3_cost = await _step3(rewritten_query, passages)
+        step1_cost = 0.0
+        logger.info("[QA] 定向查询，跳过问题理解与把关")
     total_cost += step3_cost
 
     if not relevant:
@@ -1346,18 +1491,28 @@ async def _run_pipeline_until_step4(
             except Exception:
                 pass
         elapsed = int((time.monotonic() - start) * 1000)
+        from back_qa.qa.prompts import NOT_FOUND_ANSWER
+
+        und_q = [q.get("q") for q in (v2_info.get("understanding") or {}).get("queries") or [] if q.get("q")]
+        nf_answer = NOT_FOUND_ANSWER
+        if und_q:
+            nf_answer += "\n\n已从这些方面查找：" + "；".join(und_q) + "。"
         _write_monitor(redis_client, {
             "request_id": request_id,
             "question": question,
             "cache_hit": False,
             "found": False,
-            "step_fail_stage": "step3",
+            "step_fail_stage": "judge",
+            "v": "2.0",
+            "shape": (v2_info.get("understanding") or {}).get("shape"),
+            "candidates": v2_info.get("candidates"),
+            "retried": v2_info.get("retried"),
             "total_elapsed_ms": elapsed,
             "total_cost_usd": round(total_cost, 4),
         })
         result = {
             "request_id": request_id,
-            "answer": "以下内容未能在职事信息中找到相关依据。",
+            "answer": nf_answer,
             "sources": [],
             "concepts": concepts,
             "found": False,
@@ -1375,14 +1530,45 @@ async def _run_pipeline_until_step4(
                 "firewall": None,
                 "step4_prompt": "",
                 "retrieved_chunks": [p.get("chunk_id", "") for p in (passages or [])],
+                "v2": v2_info,
+                "cost_breakdown": {
+                    "step0_haiku": 0.0,
+                    "step1_opus": round(step1_cost, 6),
+                    "step3_haiku": round(step3_cost, 6),
+                    "step4_sonnet": 0.0,
+                    "total": round(total_cost, 6),
+                },
             }
         if not debug:
-            _write_cache(redis_client, cache_key, result)
+            _write_cache(redis_client, cache_key, result, ttl=NOT_FOUND_CACHE_TTL)
         return result, None
 
     firewall_doc = None
     if not is_targeted and firewall_task is not None:
         firewall_doc = await firewall_task
+
+    understanding_block = ""
+    extra_rules = ""
+    v2_gen: dict | None = None
+    if not is_targeted:
+        from back_qa.qa.prompts import (
+            STEP4_UNDERSTANDING_BLOCK, STEP4_COVERAGE_PARTIAL, STEP4_COVERAGE_FULL, STEP4_EXTRA_RULES,
+            STEP4_PRACTICE_GUIDE,
+        )
+        verdict = v2_info.get("verdict")
+        cov = (STEP4_COVERAGE_PARTIAL.format(missing=missing or "部分方面")
+               if verdict == "部分够" else STEP4_COVERAGE_FULL)
+        if (v2_info.get("understanding") or {}).get("shape") == "practice":
+            cov = (cov + "\n" + STEP4_PRACTICE_GUIDE).strip()
+        intent = (v2_info.get("understanding") or {}).get("intent") or question
+        understanding_block = STEP4_UNDERSTANDING_BLOCK.format(intent=intent, coverage_note=cov)
+        extra_rules = STEP4_EXTRA_RULES
+        v2_gen = {
+            "intent": intent,
+            "shape": (v2_info.get("understanding") or {}).get("shape") or "question",
+            "coverage_note": (STEP4_COVERAGE_PARTIAL.format(missing=missing or "部分方面")
+                              if verdict == "部分够" else ""),
+        }
 
     history_context = _build_history_context(history)
     ctx = {
@@ -1397,6 +1583,7 @@ async def _run_pipeline_until_step4(
         "history_context": history_context,
         "concepts": concepts,
         "total_cost": total_cost,
+        "step1_cost": step1_cost,
         "step3_cost": step3_cost,
         "step0_cost": 0.0,
         "cache_key": cache_key,
@@ -1407,11 +1594,15 @@ async def _run_pipeline_until_step4(
         "step1_snapshot": step1_snapshot,
         "debug": debug,
         "debug_params": debug_params,
+        "understanding_block": understanding_block,
+        "extra_rules": extra_rules,
+        "v2": v2_info,
+        "v2_gen": v2_gen,
     }
     return None, ctx
 
 
-async def _iter_step4_stream_tokens(prompt: str) -> AsyncGenerator[tuple[str, Any], None]:
+async def _iter_step4_stream_tokens(prompt: str, extra_kwargs: dict | None = None) -> AsyncGenerator[tuple[str, Any], None]:
     """
     使用 AsyncAnthropic messages.stream，产出 ("token", text) 与末尾 ("usage", usage|None)。
     """
@@ -1419,12 +1610,11 @@ async def _iter_step4_stream_tokens(prompt: str) -> AsyncGenerator[tuple[str, An
     system = "你是一位职事信息问答助手，严格基于所提供的段落作答。回答要有清晰的主线，用原文支撑论述，不编造，不拼凑。"
     kwargs: dict[str, Any] = dict(
         model=STEP4_MODEL,
-        max_tokens=4096,
+        max_tokens=STEP4_MAX_TOKENS,
         system=system,
         messages=[{"role": "user", "content": prompt}],
     )
-    if not STEP4_MODEL.startswith("claude-opus-4-7"):
-        kwargs["temperature"] = 0.3
+    kwargs.update(extra_kwargs if extra_kwargs is not None else _step4_extra_kwargs())
     try:
         async with client.messages.stream(**kwargs) as stream:
             async for text in stream.text_stream:
@@ -1439,6 +1629,97 @@ async def _iter_step4_stream_tokens(prompt: str) -> AsyncGenerator[tuple[str, An
     except Exception as e:
         logger.error("[QA] Step4 stream 失败: %s", e)
         yield ("error", str(e))
+
+
+STEP4_SYSTEM = "你是一位职事信息问答助手，严格基于所提供的段落作答。回答要有清晰的主线，用原文支撑论述，不编造，不拼凑。"
+
+
+def _firewall_instruction(firewall_doc: dict | None) -> str:
+    if not firewall_doc:
+        return ""
+    from back_qa.qa.prompts import FIREWALL_INSTRUCTION
+
+    return FIREWALL_INSTRUCTION.format(
+        fw_title=firewall_doc.get("title", ""),
+        fw_note=firewall_doc.get("note", ""),
+        fw_full_text=firewall_doc.get("full_text", ""),
+    )
+
+
+async def _v2_prepare_write(ctx: dict) -> dict:
+    """
+    v2.3 生成准备：先排提纲（一次调用），再组写作 prompt。
+    返回 {"prompt", "kwargs", "plan", "plan_cost", "plan_ms"}；提纲失败时 plan=None，照样能写。
+    """
+    from back_qa.qa import answer_v2
+
+    gen = ctx.get("v2_gen") or {}
+    passages = ctx["passages"]
+    plan, plan_cost, plan_ms = None, 0.0, 0
+    if answer_v2.PLAN_ON and passages:
+        t0 = time.monotonic()
+        plan, plan_cost, _raw = await answer_v2.make_plan(
+            ctx["question"], gen.get("intent", ""), gen.get("shape", ""), gen.get("coverage_note", ""),
+            passages, history_context=ctx.get("history_context", ""),
+        )
+        plan_ms = int((time.monotonic() - t0) * 1000)
+    prompt = answer_v2.build_write_prompt(
+        ctx["question"], gen.get("intent", ""), gen.get("coverage_note", ""), passages, plan,
+        greek_context=ctx.get("greek_terms_context", ""),
+        verse_context=ctx.get("key_verses_context", ""),
+        graph_context=ctx.get("graph_context", ""),
+        firewall_instruction=_firewall_instruction(ctx.get("firewall_doc")),
+        history_context=ctx.get("history_context", ""),
+        shape=gen.get("shape", ""),
+    )
+    v2 = ctx.setdefault("v2", {})
+    v2["plan"] = answer_v2.plan_summary(plan)
+    v2["plan_ms"] = plan_ms
+    v2["gen_mode"] = "提纲→写作" if plan else "一次写成"
+    return {"prompt": prompt, "kwargs": answer_v2.write_kwargs(bool(plan)), "plan": plan,
+            "plan_cost": plan_cost, "plan_ms": plan_ms}
+
+
+def _finish_v2_info(ctx: dict, answer: str, passages: list[dict]) -> dict:
+    """生成之后：做引文核对（只记录，不改答案），返回本次 v2 记录。"""
+    info = dict(ctx.get("v2") or {})
+    if ctx.get("is_targeted"):
+        info["path"] = "targeted"
+        return info
+    try:
+        from back_qa.qa.pipeline_v2 import check_quotes
+
+        info["quote_check"] = check_quotes(answer, passages)
+    except Exception as e:
+        logger.warning("[QA-v2] 引文核对失败: %s", e)
+    return info
+
+
+def _monitor_record(request_id: str, question: str, elapsed: int, total_cost: float, v2_info: dict) -> dict:
+    """监控记录：沿用 3.0 字段，另加 v2 的几个关键数。"""
+    und = v2_info.get("understanding") or {}
+    qc = v2_info.get("quote_check") or {}
+    return {
+        "request_id": request_id,
+        "question": question,
+        "cache_hit": False,
+        "found": True,
+        "total_elapsed_ms": elapsed,
+        "total_cost_usd": round(total_cost, 4),
+        "v": "2.3",
+        "path": v2_info.get("path", "general"),
+        "shape": und.get("shape"),
+        "candidates": v2_info.get("candidates"),
+        "kept": v2_info.get("kept"),
+        "verdict": v2_info.get("verdict"),
+        "retried": v2_info.get("retried"),
+        "quotes_total": qc.get("total"),
+        "quotes_unverified": qc.get("n_unverified"),
+        "gap": bool(v2_info.get("gap")),
+        "plan": bool(v2_info.get("plan")),
+        "quotes_fixed": (v2_info.get("citations") or {}).get("fixed"),
+        "quotes_dropped": (v2_info.get("citations") or {}).get("unmatched"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1512,16 +1793,32 @@ async def run_pipeline(
     rewritten_query = ctx.get("rewritten_query", question)
 
     step4_cost = 0.0
+    global _last_step4_prompt
     try:
-        answer, sources, step4_cost = await _step4(
-            question,
-            passages,
-            greek_terms_context,
-            key_verses_context,
-            firewall_doc,
-            history_context=history_context,
-            graph_context=graph_context,
-        )
+        if ctx.get("v2_gen"):
+            from back_qa.qa import answer_v2
+
+            prep = await _v2_prepare_write(ctx)
+            _last_step4_prompt = prep["prompt"]
+            raw, usage = await _call_llm(
+                prep["prompt"], STEP4_MODEL, max_tokens=STEP4_MAX_TOKENS,
+                extra_kwargs=prep["kwargs"], system=STEP4_SYSTEM,
+            )
+            answer, sources, cstats = answer_v2.rewrite_full(raw, passages)
+            ctx["v2"]["citations"] = cstats
+            step4_cost = _calc_cost(STEP4_MODEL, usage) + float(prep["plan_cost"])
+        else:
+            answer, sources, step4_cost = await _step4(
+                question,
+                passages,
+                greek_terms_context,
+                key_verses_context,
+                firewall_doc,
+                history_context=history_context,
+                graph_context=graph_context,
+                understanding_block=ctx.get("understanding_block", ""),
+                extra_rules=ctx.get("extra_rules", ""),
+            )
         total_cost += step4_cost
     except Exception as e:
         logger.error("[QA] Step4 生成失败: %s", e)
@@ -1529,6 +1826,7 @@ async def run_pipeline(
         sources = []
 
     elapsed = int((time.monotonic() - start) * 1000)
+    v2_info = _finish_v2_info(ctx, answer, passages)
 
     result = {
         "request_id": request_id,
@@ -1552,9 +1850,10 @@ async def run_pipeline(
             "firewall": firewall_doc,
             "step4_prompt": _last_step4_prompt,
             "retrieved_chunks": [p.get("chunk_id", "") for p in (passages or [])],
+            "v2": v2_info,
             "cost_breakdown": {
                 "step0_haiku": round(float(ctx.get("step0_cost", 0)), 6),
-                "step1_opus": round(total_cost - step4_cost - float(ctx.get("step3_cost", 0)), 6),
+                "step1_opus": round(float(ctx.get("step1_cost", 0)), 6),
                 "step3_haiku": round(float(ctx.get("step3_cost", 0)), 6),
                 "step4_sonnet": round(step4_cost, 6),
                 "total": round(total_cost, 6),
@@ -1563,14 +1862,7 @@ async def run_pipeline(
 
     if not debug:
         _write_cache(redis_client, cache_key, result)
-    _write_monitor(redis_client, {
-        "request_id": request_id,
-        "question": question,
-        "cache_hit": False,
-        "found": True,
-        "total_elapsed_ms": elapsed,
-        "total_cost_usd": round(total_cost, 4),
-    })
+    _write_monitor(redis_client, _monitor_record(request_id, question, elapsed, total_cost, v2_info))
 
     return result
 
@@ -1801,47 +2093,90 @@ async def stream_query(
         "stage": "step2",
         "data": {"passage_count": len(passages), "targeted": is_targeted},
     }
-    yield {"type": "step", "stage": "step3", "data": {"relevant": True}}
+    _v2 = ctx.get("v2") or {}
+    yield {"type": "step", "stage": "step3", "data": {
+        "relevant": True,
+        "verdict": _v2.get("verdict"),
+        "kept": _v2.get("kept"),
+        "retried": _v2.get("retried"),
+    }}
 
-    prompt = _step4_build_prompt(
-        q,
-        passages,
-        greek_terms_context,
-        key_verses_context,
-        firewall_doc,
-        history_context=history_context,
-        graph_context=graph_context,
-    )
     global _last_step4_prompt
+    rewriter = None
+    plan_cost = 0.0
+    write_kwargs = None
+    if ctx.get("v2_gen"):
+        from back_qa.qa import answer_v2
+
+        prep = await _v2_prepare_write(ctx)
+        prompt = prep["prompt"]
+        write_kwargs = prep["kwargs"]
+        plan_cost = float(prep["plan_cost"])
+        rewriter = answer_v2.CitationRewriter(passages)
+        yield {"type": "step", "stage": "plan", "data": {
+            "ok": bool(prep["plan"]), "ms": prep["plan_ms"],
+            "sections": len((prep["plan"] or {}).get("sections") or []),
+        }}
+    else:
+        prompt = _step4_build_prompt(
+            q,
+            passages,
+            greek_terms_context,
+            key_verses_context,
+            firewall_doc,
+            history_context=history_context,
+            graph_context=graph_context,
+            understanding_block=ctx.get("understanding_block", ""),
+            extra_rules=ctx.get("extra_rules", ""),
+        )
     _last_step4_prompt = prompt
 
     full_text = ""
     step4_usage = None
     # 与前端一致：耗时为「首 token 发出前」的毫秒数（从流水线 start 到第一次 yield token）
     ttft_ms: int | None = None
-    async for item in _iter_step4_stream_tokens(prompt):
+    async for item in _iter_step4_stream_tokens(prompt, write_kwargs):
         if isinstance(item, tuple) and len(item) == 2 and item[0] == "error":
             yield {"type": "error", "message": str(item[1])}
             return
         kind, payload = item
         if kind == "token":
-            token = payload
+            text_out = rewriter.feed(payload) if rewriter is not None else payload
+            if not text_out:
+                continue
             if ttft_ms is None:
                 ttft_ms = int((time.monotonic() - start) * 1000)
-            full_text += payload
-            yield {"type": "token", "text": payload}
+            full_text += text_out
+            yield {"type": "token", "text": text_out}
         elif kind == "usage":
             step4_usage = payload
 
-    step4_cost = _calc_cost(STEP4_MODEL, step4_usage)
+    if rewriter is not None:
+        tail = rewriter.finish()
+        body = (full_text + tail).rstrip()
+        bib = rewriter.bibliography()
+        bib_text = ("\n\n【引用书目】\n" + "\n".join(bib)) if bib else ""
+        # 已发出的正文末尾可能有换行，补发时只补差额
+        emit = tail.rstrip() if tail.strip() else ""
+        if bib_text:
+            emit += bib_text
+        if emit:
+            if ttft_ms is None:
+                ttft_ms = int((time.monotonic() - start) * 1000)
+            yield {"type": "token", "text": emit}
+        full_text = body + bib_text
+        ctx.setdefault("v2", {})["citations"] = rewriter.stats
+
+    step4_cost = _calc_cost(STEP4_MODEL, step4_usage) + plan_cost
     total_cost += step4_cost
-    sources = _extract_step4_sources(full_text)
+    sources = rewriter.bibliography() if rewriter is not None else _extract_step4_sources(full_text)
     answer = full_text.strip()
     if not answer:
         answer = "答案生成失败，请稍后重试。"
         sources = []
 
     elapsed = ttft_ms if ttft_ms is not None else int((time.monotonic() - start) * 1000)
+    v2_info = _finish_v2_info(ctx, answer, passages)
 
     result = {
         "request_id": request_id,
@@ -1864,18 +2199,12 @@ async def stream_query(
             "firewall": firewall_doc,
             "step4_prompt": _last_step4_prompt,
             "retrieved_chunks": [p.get("chunk_id", "") for p in (passages or [])],
+            "v2": v2_info,
         }
 
     if not debug:
         _write_cache(redis_client, cache_key, result)
-    _write_monitor(redis_client, {
-        "request_id": request_id,
-        "question": q,
-        "cache_hit": False,
-        "found": True,
-        "total_elapsed_ms": elapsed,
-        "total_cost_usd": round(total_cost, 4),
-    })
+    _write_monitor(redis_client, _monitor_record(request_id, q, elapsed, total_cost, v2_info))
 
     yield {
         "type": "done",
