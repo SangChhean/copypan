@@ -62,19 +62,19 @@
               <div><span class="debug-label">耗时</span><span>{{ (result.total_elapsed_ms/1000).toFixed(1) }}s</span></div>
               <div><span class="debug-label">费用</span><span>${{ result.total_cost_usd }}</span></div>
               <div v-if="result.debug?.cost_breakdown">
-                <span class="debug-label">Step 0</span>
+                <span class="debug-label">预判</span>
                 <span>${{ result.debug.cost_breakdown.step0_haiku }}</span>
               </div>
               <div v-if="result.debug?.cost_breakdown">
-                <span class="debug-label">Step 1</span>
+                <span class="debug-label">理解</span>
                 <span>${{ result.debug.cost_breakdown.step1_opus }}</span>
               </div>
               <div v-if="result.debug?.cost_breakdown">
-                <span class="debug-label">Step 3</span>
+                <span class="debug-label">把关</span>
                 <span>${{ result.debug.cost_breakdown.step3_haiku }}</span>
               </div>
               <div v-if="result.debug?.cost_breakdown">
-                <span class="debug-label">Step 4</span>
+                <span class="debug-label">生成</span>
                 <span>${{ result.debug.cost_breakdown.step4_sonnet }}</span>
               </div>
             </div>
@@ -97,13 +97,33 @@
 
           <!-- Surface / Deep -->
           <section v-if="result && !result.error" class="debug-section">
-            <div class="debug-section-title">Step 1 概念抽取</div>
+            <div class="debug-section-title">Step 1 概念（v2：问题明说的词 / 深层词 / 问题要问什么）</div>
             <div class="debug-label">surface</div>
             <pre class="debug-pre">{{ formatJson(result.debug?.surface) }}</pre>
             <div class="debug-label" style="margin-top:8px">deep</div>
             <pre class="debug-pre">{{ formatJson(result.debug?.deep) }}</pre>
             <div class="debug-label" style="margin-top:8px">reasoning</div>
             <pre class="debug-pre">{{ result.debug?.reasoning || '—' }}</pre>
+          </section>
+
+          <!-- v2.0：问题理解 / 检索 / 把关 / 引文核对 -->
+          <section v-if="result && !result.error && result.debug?.v2" class="debug-section">
+            <div class="debug-section-title">v2.0 问题理解</div>
+            <pre class="debug-pre">{{ formatJson(result.debug.v2.understanding) }}</pre>
+            <div class="debug-label" style="margin-top:8px">各路检索（候选 {{ result.debug.v2.candidates }} 段）</div>
+            <pre class="debug-pre">{{ formatJson(result.debug.v2.routes) }}</pre>
+            <div class="debug-label" style="margin-top:8px">逐段把关（结论 {{ result.debug.v2.verdict }}，保留 {{ result.debug.v2.kept }} 段，重试 {{ result.debug.v2.retried ? '是' : '否' }}）</div>
+            <pre class="debug-pre">{{ formatJson({ judge: result.debug.v2.judge, 按要点补缺: result.debug.v2.gap, retry_routes: result.debug.v2.retry_routes, retry_judge: result.debug.v2.retry_judge, 去重: result.debug.v2.dedup_kept }) }}</pre>
+            <div class="debug-label" style="margin-top:8px">邻段（接上前后段，使引文上下文完整）</div>
+            <pre class="debug-pre">{{ formatJson(result.debug.v2.neighbors) }}</pre>
+            <div class="debug-label" style="margin-top:8px">写作提纲（{{ result.debug.v2.gen_mode || '—' }}，{{ result.debug.v2.plan_ms ?? '—' }} ms）</div>
+            <pre class="debug-pre">{{ formatJson(result.debug.v2.plan) }}</pre>
+            <div class="debug-label" style="margin-top:8px">引文落实（程序换成原文：逐字 / 修正 / 改段 / 找不到而去掉引号）</div>
+            <pre class="debug-pre">{{ formatJson(result.debug.v2.citations) }}</pre>
+            <div class="debug-label" style="margin-top:8px">引文核对</div>
+            <pre class="debug-pre">{{ formatJson(result.debug.v2.quote_check) }}</pre>
+            <div class="debug-label" style="margin-top:8px">耗时（毫秒）</div>
+            <pre class="debug-pre">{{ formatJson({ 理解: result.debug.v2.understand_ms, 检索: result.debug.v2.retrieve_ms, 把关: result.debug.v2.judge_ms }) }}</pre>
           </section>
 
           <!-- Firewall -->

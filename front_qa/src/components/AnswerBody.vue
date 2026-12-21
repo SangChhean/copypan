@@ -77,6 +77,8 @@ function renderAnswer(text, outline = false) {
     body = body.split('[References]')[0]
   }
   // 经节范围的「~」（如 22~27、31~40）会被当成删除线，先转义
+  // 小标题（单独一行的 **…**）与下文之间补一个空行，否则 Markdown 会把两行并成一段
+  body = body.replace(/^([ \t]*\*\*[^*\n]+\*\*[ \t]*)\r?\n(?=[^\r\n])/gm, '$1\n\n')
   let html = marked.parse(body.trim().replace(/~/g, '\\~'))
   if (outline) html = styleOaHtml(html)
   html = html.replace(/【核心要点】/g, '<span class="qa-key-point">【核心要点】</span>')
