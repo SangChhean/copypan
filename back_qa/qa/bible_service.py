@@ -15,6 +15,8 @@ from back_qa.qa.prompts import BIBLE_STEP4_ANSWER_GENERATION
 from back_qa.qa.qa_service import (
     STEP3_MODEL,
     STEP4_MODEL,
+    STEP4_MAX_TOKENS,
+    _model_extra_kwargs,
     _calc_cost,
     _step1,
     _build_history_context,
@@ -311,12 +313,11 @@ async def run_bible_pipeline(
     )
     kwargs: dict[str, Any] = dict(
         model=STEP4_MODEL,
-        max_tokens=4096,
+        max_tokens=STEP4_MAX_TOKENS,
         system=system,
         messages=[{"role": "user", "content": prompt}],
     )
-    if not STEP4_MODEL.startswith("claude-opus-4-7"):
-        kwargs["temperature"] = 0.3
+    kwargs.update(_model_extra_kwargs(STEP4_MODEL, 0.3))
 
     full_text_parts: list[str] = []
     usage = None
