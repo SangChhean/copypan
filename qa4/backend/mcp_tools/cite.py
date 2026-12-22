@@ -44,6 +44,18 @@ def _balance(text: str, i: int, j: int) -> int:
     return j
 
 
+def _balance_start(text: str, i: int, j: int) -> int:
+    """片段里有右引号、右括号而没有对应的左边（引文从引号里面开始）时，往前补上那个左引号、左括号。"""
+    seg = text[i:j]
+    for o, c in (("（", "）"), ("(", ")"), ("“", "”"), ("‘", "’"), ("『", "』")):
+        if seg.count(c) > seg.count(o):
+            k = text[max(0, i - 8):i].rfind(o)
+            if k >= 0:
+                i = max(0, i - 8) + k
+                seg = text[i:j]
+    return i
+
+
 def _snap(text: str, a: int, b: int) -> tuple[int, int]:
     i = a
     for _ in range(8):
@@ -60,7 +72,8 @@ def _snap(text: str, a: int, b: int) -> tuple[int, int]:
             if text[k] in _CLAUSE_END:
                 j = k + 1
                 break
-    return i, _balance(text, i, j)
+    j = _balance(text, i, j)
+    return _balance_start(text, i, j), j
 
 
 def align_quote(quote: str, text: str) -> tuple[str, float]:
@@ -73,6 +86,7 @@ def align_quote(quote: str, text: str) -> tuple[str, float]:
     if k >= 0:
         a, b = pos[k], pos[k + len(nq) - 1] + 1
         b = _balance(text, a, b)
+        a = _balance_start(text, a, b)
         return text[a:b].strip(), 1.0
     g = 4 if len(nq) >= 8 else 2
     votes: dict[int, int] = {}
