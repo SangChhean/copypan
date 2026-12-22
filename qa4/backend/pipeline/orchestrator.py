@@ -193,8 +193,8 @@ async def run_pipeline(
     try:
         # ---- 1 入口缓存 ----
         yield step_event(1, "开始")
-        # MCP 模式暂不读缓存：缓存键不分模式，读到的可能是九步流程的旧答案
-        hit = None if (no_cache or ctx.mode == "mcp") else step01_entry.cache_lookup(ctx, deps)
+        # MCP 模式用带模式的缓存键（见 pipeline/cache.py），不会读到九步流程的答案
+        hit = None if no_cache else step01_entry.cache_lookup(ctx, deps)
         # 汇集/进展须发结构化事件；旧缓存一律忽略
         if hit:
             ignore = False
@@ -305,8 +305,17 @@ async def run_pipeline(
                 "plan": ctx.plan.model_dump() if ctx.plan else None,
                 "citations": [c.model_dump() for c in ctx.answer.citations],
             }
-            # MCP 一般问答先不写缓存（缓存键不分模式，避免与九步流程的答案互相串用）
+            # MCP 一般问答写缓存：键带模式与 MCP 提示词版本；有对话历史（追问）不写
             cached = False
+            if not ctx.history and step09_record.should_cache(ctx):
+                try:
+                    deps.cache.save(
+                        ctx.question_orig, ctx.plan.main_type, [], payload,
+                        not_found=bool(ctx.not_found or ctx.answer.not_found), targeted=False, mode="mcp",
+                    )
+                    cached = True
+                except Exception as e:
+                    ctx.degrade(f"step9_cache:{type(e).__name__}")
             ctx.record(9, cached=cached)
             await asyncio.to_thread(step09_record.write_trace, ctx, deps)
             yield step_event(9, "完成")

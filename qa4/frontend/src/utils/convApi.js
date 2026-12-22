@@ -15,7 +15,8 @@ async function call(method, url, body) {
   return data
 }
 
-export const listConversations = () => call('GET', '/api/conv').then((d) => d.items || [])
+export const listConversations = (q = '') =>
+  call('GET', q ? `/api/conv?q=${encodeURIComponent(q)}` : '/api/conv').then((d) => d.items || [])
 export const createConversation = (title = '') => call('POST', '/api/conv', { title })
 export const getConversation = (id) => call('GET', `/api/conv/${encodeURIComponent(id)}`)
 export const appendMessages = (id, items) => call('POST', `/api/conv/${encodeURIComponent(id)}/messages`, { items })

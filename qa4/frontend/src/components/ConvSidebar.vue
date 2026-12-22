@@ -10,8 +10,15 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       新对话
     </button>
+    <div class="cs-search">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+      <input v-model="searchText" class="cs-search-input" placeholder="搜索对话" aria-label="搜索对话" maxlength="100" @keydown.esc.prevent="searchText = ''" />
+      <button v-if="searchText" type="button" class="cs-search-clear" aria-label="清除搜索" @click="searchText = ''">×</button>
+    </div>
     <div class="cs-list" role="list">
-      <div v-if="loadingList" class="cs-empty">正在载入……</div>
+      <div v-if="searching" class="cs-empty">正在搜索……</div>
+      <div v-else-if="searchActive && !shownItems.length" class="cs-empty">没有找到相关的对话</div>
+      <div v-else-if="loadingList" class="cs-empty">正在载入……</div>
       <div v-else-if="!items.length" class="cs-empty">还没有对话记录</div>
       <template v-for="g in groups" :key="g.key">
         <div class="cs-group">{{ g.label }}</div>
@@ -53,8 +60,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
-import { groupByDate } from '../utils/convApi.js'
+import { computed, nextTick, ref, watch } from 'vue'
+import { groupByDate, listConversations } from '../utils/convApi.js'
 
 const props = defineProps({
   open: { type: Boolean, default: true },
@@ -65,7 +72,51 @@ const props = defineProps({
 })
 const emit = defineEmits(['toggle', 'new', 'open', 'rename', 'remove'])
 
-const groups = computed(() => groupByDate(props.items))
+// 搜索：标题或其中某个提问含关键词；停打 300 毫秒后再查
+const searchText = ref('')
+const searchResults = ref([])
+const searching = ref(false)
+const searchActive = computed(() => !!searchText.value.trim())
+let searchTimer = null
+let searchSeq = 0
+watch(searchText, (v) => {
+  clearTimeout(searchTimer)
+  const q = v.trim()
+  if (!q) {
+    searching.value = false
+    searchResults.value = []
+    return
+  }
+  searching.value = true
+  searchTimer = setTimeout(async () => {
+    const my = ++searchSeq
+    try {
+      const r = await listConversations(q)
+      if (my === searchSeq) searchResults.value = r
+    } catch (_) {
+      if (my === searchSeq) searchResults.value = []
+    } finally {
+      if (my === searchSeq) searching.value = false
+    }
+  }, 300)
+})
+// 列表变动（改名、删除）时，搜索结果里同步
+watch(
+  () => props.items,
+  (items) => {
+    if (!searchActive.value) return
+    const byId = new Map(items.map((c) => [c.id, c]))
+    searchResults.value = searchResults.value.filter((c) => byId.has(c.id)).map((c) => byId.get(c.id))
+  },
+)
+const shownItems = computed(() => (searchActive.value ? searchResults.value : props.items))
+const groups = computed(() =>
+  searchActive.value
+    ? shownItems.value.length
+      ? [{ key: 'search', label: '搜索结果', items: shownItems.value }]
+      : []
+    : groupByDate(props.items),
+)
 const editingId = ref(null)
 const editText = ref('')
 const editInput = ref(null)
@@ -129,6 +180,10 @@ function commitEdit(c) {
 .cs-title:disabled { cursor: not-allowed; }
 .cs-edit { flex: 1; min-width: 0; margin: 3px 4px; padding: 4px 8px; font-size: 14px; border: 1px solid var(--color-primary); border-radius: 6px; outline: none; }
 .cs-danger { color: #c0392b; }
+.cs-search { display: flex; align-items: center; gap: 6px; margin: 0 12px 8px; padding: 0 10px; height: 34px; border: 1px solid var(--color-border); border-radius: 10px; background: #fff; color: var(--color-text-secondary); }
+.cs-search:focus-within { border-color: var(--color-primary); }
+.cs-search-input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 14px; color: var(--color-text); }
+.cs-search-clear { border: none; background: transparent; cursor: pointer; font-size: 16px; line-height: 1; color: var(--color-text-secondary); padding: 0 2px; }
 .cs-mask { display: none; }
 @media (max-width: 768px) {
   .cs-root { position: fixed; left: 0; top: 0; bottom: 0; z-index: 210; box-shadow: 4px 0 20px rgba(0, 0, 0, 0.12); }

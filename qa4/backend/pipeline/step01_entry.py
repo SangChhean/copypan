@@ -29,4 +29,6 @@ def cache_lookup(ctx: Any, deps: Any) -> Optional[dict[str, Any]]:
     """无历史时用原问题查缓存。"""
     if ctx.history:
         return None
+    if getattr(ctx, "mode", None) == "mcp":
+        return deps.cache.lookup(ctx.question_orig, mode="mcp")
     return deps.cache.lookup(ctx.question_orig)

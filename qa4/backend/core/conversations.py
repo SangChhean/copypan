@@ -21,6 +21,29 @@ MAX_DATA_BYTES = 3 * 1024 * 1024  # 单条消息的 data 上限
 TITLE_MAX = 40
 
 
+# 超过上限时依次保留的字段：先留回答本身，再留书目等，大的结构化数据（汇集、进展等）最后舍去
+_KEEP_ORDER = (
+    "role", "intent", "queryType", "plain", "plainDisplay", "html", "bibliography", "sourceItems",
+    "notFoundMsg", "compareGroup", "compareMode", "currentLang",
+)
+
+
+def _fit_data(d: dict[str, Any]) -> str:
+    """单条消息的 data 超过上限时，不整条丢掉：只留回答正文、书目等主要字段，并标上 trimmed。"""
+    data = json.dumps(d, ensure_ascii=False)
+    if len(data.encode("utf-8")) <= MAX_DATA_BYTES:
+        return data
+    out: dict[str, Any] = {"trimmed": True}
+    for k in _KEEP_ORDER:
+        if k not in d:
+            continue
+        trial = dict(out)
+        trial[k] = d[k]
+        if len(json.dumps(trial, ensure_ascii=False).encode("utf-8")) <= MAX_DATA_BYTES:
+            out = trial
+    return json.dumps(out, ensure_ascii=False)
+
+
 class ConversationStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
@@ -69,13 +92,24 @@ class ConversationStore:
             "SELECT * FROM conversations WHERE id=? AND username=? AND deleted=0", (conv_id, username)
         ).fetchone()
 
-    def list(self, username: str, limit: int = 300) -> list[dict[str, Any]]:
+    def list(self, username: str, limit: int = 300, q: str = "") -> list[dict[str, Any]]:
+        """q 非空时只列标题或其中某个提问含 q 的对话（不分大小写）。"""
+        q = " ".join(str(q or "").split())[:100]
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT id, title, created_at, updated_at FROM conversations WHERE username=? AND deleted=0 "
-                "ORDER BY updated_at DESC LIMIT ?",
-                (username, int(limit)),
-            ).fetchall()
+            if q:
+                like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                rows = conn.execute(
+                    "SELECT id, title, created_at, updated_at FROM conversations c WHERE username=? AND deleted=0 AND ("
+                    " title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM conv_messages m WHERE m.conv_id=c.id AND m.role='user'"
+                    " AND m.content LIKE ? ESCAPE '\\')) ORDER BY updated_at DESC LIMIT ?",
+                    (username, like, like, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, title, created_at, updated_at FROM conversations WHERE username=? AND deleted=0 "
+                    "ORDER BY updated_at DESC LIMIT ?",
+                    (username, int(limit)),
+                ).fetchall()
         return [dict(r) for r in rows]
 
     def create(self, username: str, title: str = "") -> dict[str, Any]:
@@ -119,9 +153,7 @@ class ConversationStore:
             for it in items:
                 role = "user" if it.get("role") == "user" else "assistant"
                 content = str(it.get("content") or "")[:20000]
-                data = json.dumps(it.get("data") or {}, ensure_ascii=False)
-                if len(data.encode("utf-8")) > MAX_DATA_BYTES:
-                    data = json.dumps({"truncated": True}, ensure_ascii=False)
+                data = _fit_data(it.get("data") or {})
                 seq += 1
                 conn.execute(
                     "INSERT INTO conv_messages(conv_id, seq, role, content, data, created_at) VALUES (?,?,?,?,?,?)",

@@ -47,8 +47,8 @@ class RenameReq(BaseModel):
 
 
 @router.get("")
-def list_conversations(request: Request, username: str = Depends(require_user)):
-    return {"items": _store(request).list(username)}
+def list_conversations(request: Request, q: str = "", username: str = Depends(require_user)):
+    return {"items": _store(request).list(username, q=q)}
 
 
 @router.post("")
