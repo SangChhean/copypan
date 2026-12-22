@@ -82,7 +82,7 @@ done
 if [[ -z "$up" ]]; then
   sudo journalctl -u "$SERVICE" -n 40 --no-pager || true
   echo
-  echo "回到上一版：cd $REPO && git reset --hard $OLD && sudo systemctl restart $SERVICE"
+  [[ "$OLD" != "$NEW" ]] && echo "回到上一版：cd $REPO && git reset --hard $OLD && sudo systemctl restart $SERVICE"
   fail "$SERVICE 30 秒内没有起来（日志见上）"
 fi
 ok "healthz 正常（约 ${i} 秒）"
@@ -115,4 +115,6 @@ else
 fi
 
 say "完成：后端 $NEW"
-echo "出问题要回到上一版：cd $REPO && git reset --hard $OLD && sudo systemctl restart $SERVICE"
+if [[ "$OLD" != "$NEW" ]]; then
+  echo "出问题要回到上一版：cd $REPO && git reset --hard $OLD && sudo systemctl restart $SERVICE"
+fi
