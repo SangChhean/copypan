@@ -23,6 +23,7 @@ except Exception:
     pass
 warnings.filterwarnings("ignore", message=".*security features are not enabled.*")
 
+import usage_hook
 from es_config import es
 import anthropic
 from dotenv import load_dotenv
@@ -638,6 +639,17 @@ def scan_error_chars(content: str) -> List[Dict[str, Optional[str]]]:
     return hits
 
 
+def _gemini_translate_call(step: str, **kwargs: Any) -> Any:
+    """纲目翻译的一次 Gemini 调用，并上报用量（全备供应的费用统计）。"""
+    call = usage_hook.begin_call("gemini", kwargs["model"], step)
+    try:
+        response = gemini_client.models.generate_content(**kwargs)
+        call.done(getattr(response, "usage_metadata", None), model=getattr(response, "model_version", None))
+        return response
+    finally:
+        call.fail()  # 已 done 时不起作用
+
+
 class AISearchService:
     """AI智能搜索服务"""
 
@@ -800,9 +812,11 @@ class AISearchService:
         chinese_outline: str,
         outline_topic: Optional[str] = None,
         use_cache: bool = True,
+        before_paid: Optional[Callable[[], None]] = None,
     ) -> Dict:
         """
         将中文纲目翻译为英文纲目（调用 Gemini）。
+        before_paid：真正要调用 Gemini 前执行一次（全备供应用来检查并扣次数，超限时抛异常）；命中缓存不会执行。
         若未配置 GEMINI_API_KEY 返回 error；失败时重试 1 次。
         use_cache=True（如 AI 纲目流程）时按中文内容 hash 缓存 24 小时；use_cache=False（如工具箱 - 纲目翻译）时不缓存。
         同时翻译纲目主题作为英文标题（若提供 outline_topic）。
@@ -825,7 +839,16 @@ class AISearchService:
                     cached_answer = data.get("answer_en")
                     cached_title = data.get("title_en")
                     if cached_answer:
-                        if outline_topic and outline_topic.strip() and not cached_title:
+                        usage_hook.mark_cache_hit()
+                        need_title = bool(outline_topic and outline_topic.strip() and not cached_title)
+                        if need_title and before_paid is not None:
+                            try:
+                                need_title = gemini_client is not None  # 未配置时不会调用，也就不扣
+                                if need_title:
+                                    before_paid()
+                            except Exception:
+                                need_title = False  # 次数用完：只返回已缓存的译文，不再译标题
+                        if need_title:
                             topic = outline_topic.strip()
                             _cache_title_404 = [False]
                             _cache_title_retryable = [False]
@@ -844,7 +867,8 @@ class AISearchService:
                                 use_model = model or GEMINI_MODEL
                                 with GEMINI_SEMAPHORE:
                                     try:
-                                        title_response = gemini_client.models.generate_content(
+                                        title_response = _gemini_translate_call(
+                                            "outline_title",
                                             model=use_model,
                                             contents=topic,
                                             config=_title_cfg_cache(use_model),
@@ -922,6 +946,9 @@ class AISearchService:
         if not gemini_client:
             return {"answer_en": None, "error": "英文翻译服务未配置（请设置 GEMINI_API_KEY）"}
 
+        if before_paid is not None:
+            before_paid()
+
         # 发送内容 = 需要翻译的文章 + 格式与术语说明（中翻英）
         contents_zh2en = outline + "\n\n" + OUTLINE_TRANSLATE_PROMPT_ZH2EN
         _last_error_model_not_found = [False]  # 404 / model not found
@@ -943,7 +970,8 @@ class AISearchService:
             use_model = model or GEMINI_MODEL
             with GEMINI_SEMAPHORE:
                 try:
-                    response = gemini_client.models.generate_content(
+                    response = _gemini_translate_call(
+                        "outline_zh2en",
                         model=use_model,
                         contents=contents_zh2en,
                         config=_zh2en_config(use_model),
@@ -1034,7 +1062,8 @@ class AISearchService:
                 use_model = model or GEMINI_MODEL
                 with GEMINI_SEMAPHORE:
                     try:
-                        title_response = gemini_client.models.generate_content(
+                        title_response = _gemini_translate_call(
+                            "outline_title",
                             model=use_model,
                             contents=topic,
                             config=_title_cfg_main(use_model),
@@ -1149,7 +1178,8 @@ class AISearchService:
             use_model = model or GEMINI_MODEL
             with GEMINI_SEMAPHORE:
                 try:
-                    response = gemini_client.models.generate_content(
+                    response = _gemini_translate_call(
+                        "outline_en2zh",
                         model=use_model,
                         contents=contents_en2zh,
                         config=_en2zh_config(use_model),

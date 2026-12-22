@@ -5,14 +5,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import uuid
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from back_cn.auth import check_and_increment_daily_usage, get_current_user
+from back_cn.auth import (
+    charge_daily_usage,
+    check_and_increment_daily_usage,
+    get_current_user,
+)
 from back_cn.panai.burden_service import generate_burden
+from back_qa.qa import usage_store
 from kg_rag.kg_rag_service import KgRagService
 
 logger = logging.getLogger(__name__)
@@ -99,12 +105,13 @@ async def cn_generate_burden(request: Request, body: GenerateBurdenBody):
 
     es_client = request.app.state.es_client
     try:
-        return await generate_burden(
-            query=body.query,
-            outline_nature=body.outline_nature,
-            burden_points=body.burden_points,
-            es_client=es_client,
-        )
+        with usage_store.track(username, "burden", str(uuid.uuid4())):
+            return await generate_burden(
+                query=body.query,
+                outline_nature=body.outline_nature,
+                burden_points=body.burden_points,
+                es_client=es_client,
+            )
     except Exception as e:
         logger.exception("generate_burden 失败")
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -136,8 +143,8 @@ async def cn_kg_rag_query(request: Request, body: KgRagQueryBody):
 
     service = request.app.state.kg_rag_service
     try:
-        result = await service.full_query(body.query, params, mode="2.0")
-        return result
+        with usage_store.track(username, "outline", str(uuid.uuid4())):
+            return await service.full_query(body.query, params, mode="2.0")
     except Exception as e:
         logger.exception("kg_rag full_query 失败")
         return JSONResponse(status_code=500, content={"error": str(e)})
@@ -157,17 +164,24 @@ async def cn_cache_translation(request: Request, body: CacheTranslationBody):
 
 @router.post("/api/ai_search/translate_outline")
 async def cn_translate_outline(request: Request, body: TranslateOutlineBody):
-    """纲目英译（不计配额，与主站路径一致）。"""
-    _require_user(request)
+    """纲目英译（路径与主站一致）。只有真正调用 Gemini 时才扣次数，命中缓存不扣。"""
+    username = _require_user(request)
     from ai_search.ai_service import ai_service
 
     try:
-        result = await asyncio.to_thread(
-            ai_service.translate_outline,
-            body.chinese_outline,
-            body.outline_topic,
-        )
-        return result
+        with usage_store.track(username, "outline_en", str(uuid.uuid4())) as op:
+            try:
+                return await asyncio.to_thread(
+                    ai_service.translate_outline,
+                    body.chinese_outline,
+                    body.outline_topic,
+                    before_paid=lambda: charge_daily_usage(username, "outline_en"),
+                )
+            except HTTPException:
+                op.rejected = True  # 超限被拒：不算一次操作
+                raise
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("translate_outline 失败")
         raise HTTPException(status_code=500, detail=str(e)) from e

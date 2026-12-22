@@ -302,7 +302,9 @@ class DailyCountBehaviourUnchangedTests(unittest.TestCase):
                         else:
                             with sqlite3.connect(mod.DB_PATH) as c:
                                 c.execute("UPDATE users SET daily_date='2000-01-01'")
-                        trace.append(mod.get_daily_usage(USER))
+                        # 只比改动前就有的功能；后来新增的（朗读、翻译）另有测试
+                        usage = mod.get_daily_usage(USER)
+                        trace.append({f: usage[f] for f in head.FEATURES})
                         with sqlite3.connect(mod.DB_PATH) as c:
                             trace.append(c.execute("SELECT daily_date FROM users").fetchone())
                     traces.append(trace)

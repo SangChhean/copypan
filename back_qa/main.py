@@ -69,11 +69,12 @@ async def lifespan(app: FastAPI):
 def _start_usage_store() -> None:
     """费用记录：定下开始统计时间，并导入 Redis 里以前的记录（只做一次）。失败不影响启动。"""
     try:
-        from back_qa.qa import usage_store
+        from back_qa.qa import usage_site, usage_store
         from back_qa.qa.auth import feedback_usernames
         from back_qa.qa.dependencies import get_redis_client
         from back_qa.qa.qa_service import _MONITOR_KEY
 
+        usage_site.configure()
         usage_store.startup(get_redis_client(), _MONITOR_KEY, feedback_usernames())
     except Exception as e:
         logging.getLogger("qa").error("[usage] 启动失败（不影响问答）: %s", e)

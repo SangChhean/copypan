@@ -14,10 +14,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sse_starlette.sse import EventSourceResponse
 
+from back_shared import usage_context
+from back_qa.qa import usage_store
 from back_qa.qa.rate_limit import check_rate_limit, check_prompt_injection
 from back_cn.auth import (
+    charge_daily_usage,
     check_and_increment_daily_usage,
     get_current_user,
+    list_users,
     quota_exceeded_message,
     _check_admin_access,
     verify_admin_access,
@@ -245,7 +249,7 @@ async def query(req: QueryRequest, request: Request):
     from back_qa.qa.qa_service import run_pipeline
     from back_qa.qa.dependencies import get_redis_client
 
-    get_current_user(request)
+    username = get_current_user(request)["username"]
     _check_admin_access(request)
     if not check_rate_limit(request, get_redis_client()):
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
@@ -254,15 +258,16 @@ async def query(req: QueryRequest, request: Request):
 
     request_id = _resolve_request_id(request)
     history_payload = [{"question": h.question, "answer": h.answer} for h in req.history]
-    result = await run_pipeline(
-        question=req.question,
-        skip_cache=req.skip_cache,
-        request_id=request_id,
-        app=request.app,
-        debug=req.debug,
-        debug_params=req.params.model_dump(),
-        history=history_payload,
-    )
+    with usage_store.track(username, "qa", request_id):
+        result = await run_pipeline(
+            question=req.question,
+            skip_cache=req.skip_cache,
+            request_id=request_id,
+            app=request.app,
+            debug=req.debug,
+            debug_params=req.params.model_dump(),
+            history=history_payload,
+        )
     return QueryResponse(**result)
 
 
@@ -287,7 +292,7 @@ async def stream_answer(req: QueryRequest, request: Request):
     request_id = _resolve_request_id(request)
     history_payload = [{"question": h.question, "answer": h.answer} for h in req.history]
 
-    async def event_generator():
+    async def events():
         try:
             async for chunk in stream_query(
                 question=req.question,
@@ -302,6 +307,12 @@ async def stream_answer(req: QueryRequest, request: Request):
         except Exception as e:
             yield {"data": json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)}
 
+    async def event_generator():
+        # 在生成器里放好费用上下文：SSE 响应在另一个任务里发送
+        with usage_store.track(username, "qa", request_id):
+            async for ev in events():
+                yield ev
+
     return EventSourceResponse(event_generator())
 
 
@@ -315,18 +326,29 @@ async def translate(req: TranslateRequest, request: Request):
     from back_qa.qa.qa_service import translate_answer
     from back_qa.qa.dependencies import get_redis_client
 
-    get_current_user(request)
+    username = get_current_user(request)["username"]
     if not check_rate_limit(request, get_redis_client()):
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
 
+    args = dict(
+        text=req.text,
+        sources=req.sources,
+        target_lang=req.target_lang,
+        question=req.question,
+        cache_key=req.cache_key,
+    )
     try:
-        result = await translate_answer(
-            text=req.text,
-            sources=req.sources,
-            target_lang=req.target_lang,
-            question=req.question,
-            cache_key=req.cache_key,
-        )
+        if req.target_lang == "en":
+            with usage_store.track(username, "translate_en", _resolve_request_id(request)) as op:
+                try:
+                    result = await translate_answer(
+                        **args, before_paid=lambda: charge_daily_usage(username, "translate_en")
+                    )
+                except HTTPException:
+                    op.rejected = True  # 超限被拒：不算一次操作
+                    raise
+        else:
+            result = await translate_answer(**args)  # 繁体在本地转换，不收费、不扣次数
     except HTTPException:
         raise
     except Exception:
@@ -343,7 +365,7 @@ async def text_to_speech(req: TTSRequest, request: Request):
     import httpx
     import base64
     import struct
-    get_current_user(request)
+    username = get_current_user(request)["username"]
 
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not gemini_key:
@@ -382,6 +404,9 @@ async def text_to_speech(req: TTSRequest, request: Request):
         }
     }
 
+    charge_daily_usage(username, "tts")
+    request_id = _resolve_request_id(request)
+
     async def audio_stream():
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -389,7 +414,14 @@ async def text_to_speech(req: TTSRequest, request: Request):
         )
         print(f"[TTS Gemini] lang={req.lang} voice={voice_name} len={len(clean_text)}")
         async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(url, json=payload)
+            call = usage_context.begin_call("gemini", "gemini-3.1-flash-tts-preview", "tts")
+            try:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    meta = usage_store.json_or_empty(resp)
+                    call.done(meta.get("usageMetadata"), model=meta.get("modelVersion"))
+            finally:
+                call.fail()  # 已 done 时不起作用
             if resp.status_code != 200:
                 print(f"[TTS Gemini error]: {resp.text[:300]}")
                 raise HTTPException(status_code=500, detail=f"Gemini TTS 失败：{resp.text[:200]}")
@@ -422,14 +454,16 @@ async def text_to_speech(req: TTSRequest, request: Request):
             for i in range(0, len(wav_bytes), chunk_size):
                 yield wav_bytes[i:i + chunk_size]
 
-    return StreamingResponse(audio_stream(), media_type="audio/wav")
+    return StreamingResponse(
+        usage_store.track_stream(username, "tts", request_id, audio_stream()), media_type="audio/wav"
+    )
 
 
 @router.post("/tts/minimax")
 async def text_to_speech_minimax(req: TTSRequest, request: Request):
     """MiniMax TTS：中文用 Kind-hearted Antie，英文用 Graceful Lady"""
     import httpx
-    get_current_user(request)
+    username = get_current_user(request)["username"]
 
     api_key = os.environ.get("MINIMAX_API_KEY", "").strip()
     group_id = os.environ.get("MINIMAX_GROUP_ID", "").strip()
@@ -464,15 +498,24 @@ async def text_to_speech_minimax(req: TTSRequest, request: Request):
         },
     }
 
+    charge_daily_usage(username, "tts")
+    request_id = _resolve_request_id(request)
+
     async def audio_stream():
         url = f"https://api-uw.minimax.io/v1/t2a_v2?GroupId={group_id}"
         print(f"[TTS MiniMax] lang={req.lang} voice={voice_id} len={len(clean_text)}")
         async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json=payload,
-            )
+            call = usage_context.begin_call("minimax", payload["model"], "tts")
+            try:
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+                if resp.status_code == 200:
+                    usage_store.record_minimax(call, usage_store.json_or_empty(resp), clean_text)
+            finally:
+                call.fail()  # 已 done 时不起作用
             if resp.status_code != 200:
                 print(f"[TTS MiniMax error]: {resp.text[:300]}")
                 raise HTTPException(status_code=500, detail=f"MiniMax TTS 失败：{resp.text[:200]}")
@@ -485,7 +528,9 @@ async def text_to_speech_minimax(req: TTSRequest, request: Request):
             for i in range(0, len(audio_bytes), chunk_size):
                 yield audio_bytes[i:i + chunk_size]
 
-    return StreamingResponse(audio_stream(), media_type="audio/mpeg")
+    return StreamingResponse(
+        usage_store.track_stream(username, "tts", request_id, audio_stream()), media_type="audio/mpeg"
+    )
 
 
 @router.post("/tts/elevenlabs")
@@ -520,9 +565,19 @@ async def tts_elevenlabs(request: TTSRequest, current_user=Depends(get_current_u
         "xi-api-key": elevenlabs_api_key,
         "Content-Type": "application/json",
     }
+    username = current_user["username"]
+    charge_daily_usage(username, "tts")
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(url, headers=headers, json=payload)
+        with usage_store.track(username, "tts", str(uuid.uuid4())):
+            call = usage_context.begin_call("elevenlabs", elevenlabs_model, "tts")
+            try:
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code == 200:
+                    # 返回里没有用量，按送出的字符数计
+                    call.done({"characters": len(clean_text)}, estimated=True)
+            finally:
+                call.fail()  # 已 done 时不起作用
         if resp.status_code != 200:
             print(f"[TTS ElevenLabs error] status={resp.status_code}: {resp.text[:500]}")
             raise HTTPException(status_code=500, detail="ElevenLabs TTS 失败")
@@ -634,6 +689,32 @@ async def stats(_: bool = Depends(verify_admin_access)):
     }
 
 
+def _usage_or_400(build: Any, month: str) -> Any:
+    try:
+        return build(month, {u["username"] for u in list_users()})
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# 下面两个用普通 def：查询 SQLite 在线程池里进行，不占事件循环
+@router.get("/usage/monthly")
+def usage_monthly(month: str = "", _: bool = Depends(verify_admin_access)):
+    """管理员：某月（UTC，默认本月）的费用汇总。"""
+    return _usage_or_400(usage_store.month_summary, month or datetime.now(timezone.utc).strftime("%Y-%m"))
+
+
+@router.get("/usage/monthly.csv")
+def usage_monthly_csv(month: str = "", _: bool = Depends(verify_admin_access)):
+    """管理员：某月按用户汇总，CSV。"""
+    month = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    body = _usage_or_400(usage_store.month_csv, month)
+    return Response(
+        content=body.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="cn-usage-{month}.csv"'},
+    )
+
+
 @router.get("/feedback/stats")
 async def feedback_stats(_: bool = Depends(verify_admin_access)):
     from back_qa.qa.auth import get_feedback_stats
@@ -675,7 +756,8 @@ async def asr_transcribe(
     from back_qa.qa import asr_service
 
     try:
-        text = await asr_service.transcribe(content, file.filename or "audio.webm")
+        with usage_store.track(username, "asr", _resolve_request_id(request)):
+            text = await asr_service.transcribe(content, file.filename or "audio.webm")
         return {"text": text}
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))

@@ -29,6 +29,9 @@ FEATURES = (
     "roundtable",
     "ministry_pursuit",
     "es_search",
+    "tts",
+    "translate_en",
+    "outline_en",
 )
 
 FEATURE_LABELS: dict[str, str] = {
@@ -40,6 +43,9 @@ FEATURE_LABELS: dict[str, str] = {
     "roundtable": "小排材料制作",
     "ministry_pursuit": "职事书报追求材料制作",
     "es_search": "职事信息搜寻",
+    "tts": "朗读",
+    "translate_en": "问答英文翻译",
+    "outline_en": "纲目英译",
 }
 
 JWT_SECRET = os.environ.get("CN_JWT_SECRET", "").strip()
@@ -57,6 +63,9 @@ def _default_limits() -> dict[str, int]:
         "roundtable": int(os.getenv("CN_DAILY_LIMIT_ROUNDTABLE", "2")),
         "ministry_pursuit": int(os.getenv("CN_DAILY_LIMIT_MINISTRY_PURSUIT", "2")),
         "es_search": int(os.getenv("CN_DAILY_LIMIT_ES_SEARCH", "1")),
+        "tts": int(os.getenv("CN_DAILY_LIMIT_TTS", "-1")),
+        "translate_en": int(os.getenv("CN_DAILY_LIMIT_TRANSLATE_EN", "-1")),
+        "outline_en": int(os.getenv("CN_DAILY_LIMIT_OUTLINE_EN", "-1")),
     }
 
 
@@ -176,6 +185,12 @@ def init_db() -> None:
                 limit_ministry_pursuit INTEGER NOT NULL DEFAULT {limits['ministry_pursuit']},
                 count_es_search INTEGER NOT NULL DEFAULT 0,
                 limit_es_search INTEGER NOT NULL DEFAULT {limits['es_search']},
+                count_tts INTEGER NOT NULL DEFAULT 0,
+                limit_tts INTEGER NOT NULL DEFAULT {limits['tts']},
+                count_translate_en INTEGER NOT NULL DEFAULT 0,
+                limit_translate_en INTEGER NOT NULL DEFAULT {limits['translate_en']},
+                count_outline_en INTEGER NOT NULL DEFAULT 0,
+                limit_outline_en INTEGER NOT NULL DEFAULT {limits['outline_en']},
                 is_admin INTEGER NOT NULL DEFAULT 0
             )
             """
@@ -202,6 +217,14 @@ def init_db() -> None:
             f"ALTER TABLE users ADD COLUMN limit_ministry_pursuit INTEGER NOT NULL DEFAULT {limits['ministry_pursuit']}",
             "ALTER TABLE users ADD COLUMN count_es_search INTEGER NOT NULL DEFAULT 0",
             f"ALTER TABLE users ADD COLUMN limit_es_search INTEGER NOT NULL DEFAULT {limits['es_search']}",
+            *(
+                f"ALTER TABLE users ADD COLUMN {col}"
+                for f in ("tts", "translate_en", "outline_en")
+                for col in (
+                    f"count_{f} INTEGER NOT NULL DEFAULT 0",
+                    f"limit_{f} INTEGER NOT NULL DEFAULT {limits[f]}",
+                )
+            ),
         ):
             try:
                 conn.execute(col_sql)
@@ -435,26 +458,13 @@ def create_user(username: str, password: str, *, is_admin: bool = False) -> bool
     try:
         with _connect() as conn:
             conn.execute(
-                """
+                f"""
                 INSERT INTO users(
                     username, hashed_password, is_admin,
-                    limit_outline, limit_translate, limit_qa, limit_burden, limit_asr,
-                    limit_roundtable, limit_ministry_pursuit, limit_es_search
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    {", ".join(f"limit_{f}" for f in FEATURES)}
+                ) VALUES(?, ?, ?{", ?" * len(FEATURES)})
                 """,
-                (
-                    username,
-                    hashed,
-                    admin_flag,
-                    limits["outline"],
-                    limits["translate"],
-                    limits["qa"],
-                    limits["burden"],
-                    limits["asr"],
-                    limits["roundtable"],
-                    limits["ministry_pursuit"],
-                    limits["es_search"],
-                ),
+                (username, hashed, admin_flag, *(limits[f] for f in FEATURES)),
             )
             conn.commit()
         return True
@@ -606,6 +616,20 @@ verify_admin_access = _make_verify_admin_access_dep()
 def quota_exceeded_message(feature: str, limit: int) -> str:
     label = FEATURE_LABELS.get(feature, feature)
     return f"今日{label}次数已达上限（{limit}次），请明天再来"
+
+
+def charge_daily_usage(username: str, feature: str) -> None:
+    """扣一次每日次数；超限或已禁用时抛 429。"""
+    from fastapi import HTTPException
+
+    usage = check_and_increment_daily_usage(username, feature)
+    if usage["allowed"]:
+        return
+    if usage["limit"] == 0:
+        detail = f"您的账号未开通{FEATURE_LABELS[feature]}功能，请联系管理员"
+    else:
+        detail = quota_exceeded_message(feature, usage["limit"])
+    raise HTTPException(status_code=429, detail=detail)
 
 
 def list_users() -> list[dict]:

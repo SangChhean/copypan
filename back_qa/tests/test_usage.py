@@ -27,15 +27,15 @@ from unittest import mock
 import httpx
 
 _FAKE = "unit-test-only-not-a-real-secret-0123456789"
-with mock.patch.dict(os.environ, {"CN_JWT_SECRET": _FAKE, "QA_JWT_SECRET": _FAKE}):
-    from back_cn.routers import qa_router as cn_qa_router
+with mock.patch.dict(os.environ, {"QA_JWT_SECRET": _FAKE}):
     from back_qa.qa import auth, auth_router, bible_router, qa_router
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from back_qa.qa import (
-    asr_service, bible_service, dependencies, qa_service as qs, translation_service, usage_pricing, usage_store,
+    asr_service, bible_service, dependencies, qa_service as qs, translation_service, usage_pricing,
+    usage_site, usage_store,
 )
 from back_shared import embedding_adapter, reranker_service, usage_context
 
@@ -201,6 +201,7 @@ class Env(unittest.TestCase):
         root = Path(self.tmp.name)
         for target, name, value in [
             (usage_store, "DB_PATH", root / "qa_usage.db"),
+            (usage_store, "FEATURES", usage_site.FEATURES),
             (auth, "DB_PATH", root / "qa_users.db"),
             (auth, "_hash_password", lambda p: "x"),
             (qs, "_get_async_claude_client", lambda: w),
@@ -521,21 +522,15 @@ def freeze(when):
 
 class IsolationTest(Env):
     def test_no_context_records_nothing(self):
-        """back_cn 的提问、翻译、语音、经文都走同样的函数，但没有上下文。"""
-        app = FastAPI()
-        app.include_router(cn_qa_router.router)
-        app.state.neo4j_client = NEO4J
+        """没有上下文（脚本、aipansearch）时，同样的函数照常工作，但什么都不写。"""
         self.world.gemini = [NS(text="English", usage_metadata=None)]
-        user = {"username": "alice"}
-        allowed = {"allowed": True, "used": 1, "limit": 3}
-        with mock.patch.object(cn_qa_router, "get_current_user", lambda r: user), \
-                mock.patch.object(cn_qa_router, "check_and_increment_daily_usage", lambda *a, **k: allowed):
-            paths = {r.path for r in cn_qa_router.router.routes}
-            prefix = next(p for p in paths if p.endswith("/stream"))[:-len("/stream")]
-            http = TestClient(app)
-            self.assertIn(SECRET_A, http.post(f"{prefix}/stream", json={"question": SECRET_Q}).text)
-            self.assertEqual(http.post(f"{prefix}/translate", json={
-                "text": "你好", "target_lang": "en"}).json()["answer"], "English")
+
+        async def run():
+            events = [e async for e in qs.stream_query(SECRET_Q, True, "r", self.app)]
+            return events, await qs.translate_answer("你好", [], "en")
+        events, english = asyncio.run(run())
+        self.assertIn(SECRET_A, json.dumps(events, ensure_ascii=False))
+        self.assertEqual(english["answer"], "English")
         self.assertGreater(len(self.world.calls), 3)
         self.assertEqual(self.rows("usage_calls"), [])
         self.assertEqual(self.rows("usage_requests"), [])
@@ -645,6 +640,21 @@ class PriceAndMonthTest(Env):
             self.assertEqual([e["from"] for e in entries], sorted(e["from"] for e in entries))
             self.assertTrue(all(e["source"].startswith("https://") for e in entries))
 
+    def test_single_answer_cost_uses_the_same_table(self):
+        """问答显示的单次费用与费用页同价（haiku-5-5 以前多算 5 倍）。"""
+        usage = NS(input_tokens=1000, output_tokens=100, cache_read_input_tokens=2000)
+        self.assertAlmostEqual(qs._calc_cost("claude-haiku-5-5", usage), (1000 * 0.1 + 100 * 0.5 + 2000 * 0.01) / 1e6)
+        self.assertAlmostEqual(qs._calc_cost("claude-sonnet-5-5", usage), (1000 * 2 + 100 * 10 + 2000 * 0.1) / 1e6)
+        self.assertEqual(qs._calc_cost("claude-sonnet-5-5", None), 0.0)
+
+    def test_nothing_recorded_before_configure(self):
+        with mock.patch.object(usage_store, "DB_PATH", None), usage_store.track("alice", "qa", "r") as op:
+            self.assertFalse(op.cache_hit)
+            self.assertIs(usage_context.begin_call("claude", "m"), usage_context.NULL_CALL)
+        self.assertEqual(self.rows("usage_requests"), [])
+        self.assertEqual(usage_site.DB_PATH.name, "qa_usage.db")
+        self.assertEqual(usage_site.DB_PATH.parent.name, "qa")
+
     def test_summary_endpoint_and_csv(self):
         now = datetime(2026, 12, 22, tzinfo=UTC)
         for user, n in (("alice", 1), ("bob", 3), ("=HYPERLINK(1)", 2), ("已删", 1)):
@@ -666,6 +676,9 @@ class PriceAndMonthTest(Env):
         raw = self.http.get("/api/qa/usage/monthly.csv?month=2026-12", headers=ADMIN).content
         self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
         rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
+        self.assertEqual(rows[0], ["月份(UTC)", "用户名", "已删除", "提问次数", "提问费用(美元)", "朗读次数", "朗读费用(美元)",
+                                   "语音输入次数", "语音输入费用(美元)", "英文翻译次数", "英文翻译费用(美元)",
+                                   "合计(美元)", "占比", "没有单价的调用"])
         self.assertEqual([r[1] for r in rows[1:]], ["bob", "'=HYPERLINK(1)", "alice", "已删"])
         for c in "=+-@":
             self.assertEqual(usage_store._csv_text(c + "x"), "'" + c + "x")

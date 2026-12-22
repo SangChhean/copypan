@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-价格表（公开价，美元）。只供费用记录使用，与 qa_service._PRICING（旧监控）无关。
+价格表（公开价，美元），两站共用的唯一一处：费用记录、问答显示的单次费用（qa_service._calc_cost）、
+小排材料的费用（back_cn/roundtable/pricing.py）都从这里取。aipansearch 自己的显示另有价格，不在此列。
 
 每个模型一组价格，按生效日期（UTC，含当日 00:00）从早到晚排列；调用发生时取最近生效的一条。
 单位：token 类为每百万 token，characters 为每百万字符。
 改价时追加一条新的，不要改旧的，这样以前的调用仍按当时的价格解释。
-表里没有的模型费用记为空，不套用别的模型。
+表里没有的模型费用记为空（没有单价），不套用别的模型，也不当作 0。
 
 核对日期：2026-12-22。
 """
@@ -36,6 +37,8 @@ def _claude(inp: float, out: float, cache_read: float) -> dict[str, float]:
 PRICES: dict[tuple[str, str], list[dict[str, Any]]] = {
     ("claude", "claude-sonnet-5-5"): [{"from": _START, "source": _CLAUDE, **_claude(2, 10, 0.10)}],
     ("claude", "claude-sonnet-5-6"): [{"from": _START, "source": _CLAUDE, **_claude(2, 10, 0.10)}],
+    # 官方注：上线时的优惠价 2/10 已成为标准价，原定 2026-09-01 涨到 3/15 取消
+    ("claude", "claude-sonnet-5"): [{"from": _START, "source": _CLAUDE, **_claude(2, 10, 0.20)}],
     ("claude", "claude-sonnet-4-6"): [{"from": _START, "source": _CLAUDE, **_claude(3, 15, 0.30)}],
     ("claude", "claude-haiku-5-5"): [{
         "from": _START, "source": _CLAUDE, **_claude(0.10, 0.50, 0.01),
@@ -44,6 +47,8 @@ PRICES: dict[tuple[str, str], list[dict[str, Any]]] = {
     ("claude", "claude-haiku-4-5"): [{"from": _START, "source": _CLAUDE, **_claude(1, 5, 0.10)}],
     ("claude", "claude-opus-5-6"): [{"from": _START, "source": _CLAUDE, **_claude(4, 20, 0.20)}],
     ("claude", "claude-opus-5-5"): [{"from": _START, "source": _CLAUDE, **_claude(4, 20, 0.20)}],
+    ("claude", "claude-opus-4-7"): [{"from": _START, "source": _CLAUDE, **_claude(5, 25, 0.50)}],
+    ("claude", "claude-opus-4-6"): [{"from": _START, "source": _CLAUDE, **_claude(5, 25, 0.50)}],
 
     ("gemini", "gemini-3.5-flash"): [{
         "from": _START, "source": _GEMINI, "input": 1.5, "output": 9,
@@ -57,6 +62,12 @@ PRICES: dict[tuple[str, str], list[dict[str, Any]]] = {
         {"from": _START, "source": _GEMINI, "input": 0.75, "output": 3.75, "cache_read": 0.075},
         {"from": "2027-01-01", "source": _GEMINI, "input": 1.5, "output": 7.5, "cache_read": 0.15},
     ],
+    # gemini-2.5-pro（纲目翻译的备用模型）不列：官方价格页已没有它，2026-12-01 起自动转到
+    # gemini-3.8-flash，返回的 model_version 是 3.8 就按 3.8 计，否则标「没有单价」
+    ("gemini", "gemini-3.1-pro-preview"): [{
+        "from": _START, "source": _GEMINI, "input": 2, "output": 12, "cache_read": 0.20,
+        "long": {"over": 200_000, "prices": {"input": 4, "output": 18, "cache_read": 0.40}},
+    }],
     ("gemini", "gemini-3.1-flash-tts-preview"): [
         {"from": _START, "source": _GEMINI, "input": 1, "output": 20},
     ],
@@ -106,3 +117,38 @@ def compute_cost(price: dict[str, Any] | None, units: dict[str, int]) -> float |
             return None
         total += amount * price[key] / 1_000_000
     return total
+
+
+# ---------------------------------------------------------------------------
+# 用量字段
+# ---------------------------------------------------------------------------
+
+def get_field(obj: Any, *names: str) -> Any:
+    """从 SDK 对象或字典里取第一个有值的字段。"""
+    for name in names:
+        value = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def int_field(obj: Any, *names: str) -> int:
+    value = get_field(obj, *names) if obj is not None else None
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def claude_units(usage: Any) -> dict[str, int]:
+    written = int_field(usage, "cache_creation_input_tokens")
+    hour = int_field(get_field(usage, "cache_creation"), "ephemeral_1h_input_tokens")
+    return {
+        "input": int_field(usage, "input_tokens"),
+        "cache_read": int_field(usage, "cache_read_input_tokens"),
+        "cache_write_5m": max(written - hour, 0),
+        "cache_write_1h": hour,
+        "output": int_field(usage, "output_tokens"),
+    }
+
+
+def claude_cost(model: str, usage: Any) -> float | None:
+    """按现在的单价算一次 Claude 调用的费用；没有单价返回 None。"""
+    return compute_cost(find_price("claude", model, datetime.now(timezone.utc)), claude_units(usage))

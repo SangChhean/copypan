@@ -5,7 +5,6 @@ import os
 import re
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Any
 
@@ -153,31 +152,6 @@ def _resolve_request_id(request: Request) -> str:
         return str(uuid.UUID(raw))
     except (ValueError, AttributeError):
         return str(uuid.uuid4())
-
-
-async def _tracked(username: str, request_id: str, chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """朗读的流式响应：在生成器里放好费用上下文（响应在另一个任务里发送）。"""
-    with usage_store.track(username, "tts", request_id):
-        async for chunk in chunks:
-            yield chunk
-
-
-def _json_or_empty(resp: Any) -> dict:
-    try:
-        data = resp.json()
-        return data if isinstance(data, dict) else {}
-    except ValueError:
-        return {}
-
-
-def _record_minimax(call: Any, data: dict, text: str) -> None:
-    """MiniMax 出错时也可能返回 200；有计费字符数或有音频才算收费。"""
-    billed = (data.get("extra_info") or {}).get("usage_characters")
-    if billed:
-        call.done({"characters": billed})
-    elif (data.get("data") or {}).get("audio"):
-        # 官方计法：一个中文字算 2 个字符，其他算 1 个
-        call.done({"characters": sum(2 if usage_context.is_cjk(c) else 1 for c in text)}, estimated=True)
 
 
 def _keep_char(c: str) -> bool:
@@ -435,7 +409,7 @@ async def text_to_speech(req: TTSRequest, request: Request):
             try:
                 resp = await client.post(url, json=payload)
                 if resp.status_code == 200:
-                    meta = _json_or_empty(resp)
+                    meta = usage_store.json_or_empty(resp)
                     call.done(meta.get("usageMetadata"), model=meta.get("modelVersion"))
             finally:
                 call.fail()  # 已 done 时不起作用
@@ -471,7 +445,7 @@ async def text_to_speech(req: TTSRequest, request: Request):
             for i in range(0, len(wav_bytes), chunk_size):
                 yield wav_bytes[i:i + chunk_size]
 
-    return StreamingResponse(_tracked(username, request_id, audio_stream()), media_type="audio/wav")
+    return StreamingResponse(usage_store.track_stream(username, "tts", request_id, audio_stream()), media_type="audio/wav")
 
 
 @router.post("/tts/minimax")
@@ -528,7 +502,7 @@ async def text_to_speech_minimax(req: TTSRequest, request: Request):
                     json=payload,
                 )
                 if resp.status_code == 200:
-                    _record_minimax(call, _json_or_empty(resp), clean_text)
+                    usage_store.record_minimax(call, usage_store.json_or_empty(resp), clean_text)
             finally:
                 call.fail()  # 已 done 时不起作用
             if resp.status_code != 200:
@@ -543,7 +517,7 @@ async def text_to_speech_minimax(req: TTSRequest, request: Request):
             for i in range(0, len(audio_bytes), chunk_size):
                 yield audio_bytes[i:i + chunk_size]
 
-    return StreamingResponse(_tracked(username, request_id, audio_stream()), media_type="audio/mpeg")
+    return StreamingResponse(usage_store.track_stream(username, "tts", request_id, audio_stream()), media_type="audio/mpeg")
 
 
 @router.post("/tts/elevenlabs")
