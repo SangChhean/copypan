@@ -230,7 +230,7 @@
                     </button>
                   </div>
                   <button
-                    v-if="SHOW_POLLY_TTS"
+                    v-if="SHOW_POLLY_TTS && canReadAloud(msg)"
                     type="button"
                     class="qa-tts-btn"
                     :disabled="ttsState(msg) === 'loading' && ttsMsgEngine.get(msg.id) === 'polly'"
@@ -247,7 +247,7 @@
                     <span v-else>🔊 Polly</span>
                   </button>
                   <button
-                    v-if="SHOW_GOOGLE_TTS"
+                    v-if="SHOW_GOOGLE_TTS && canReadAloud(msg)"
                     type="button"
                     class="qa-tts-btn qa-tts-btn--google"
                     :disabled="ttsState(msg) === 'loading' && ttsMsgEngine.get(msg.id) === 'google'"
@@ -264,7 +264,7 @@
                     <span v-else>🔊 Google</span>
                   </button>
                   <button
-                    v-if="SHOW_MINIMAX_TTS"
+                    v-if="SHOW_MINIMAX_TTS && canReadAloud(msg)"
                     type="button"
                     class="qa-tts-btn qa-tts-btn--minimax"
                     :disabled="ttsState(msg) === 'loading' && ttsMsgEngine.get(msg.id) === 'minimax'"
@@ -281,7 +281,7 @@
                     <span v-else>{{ msg.currentLang === 'en' ? '🔊 Read' : msg.currentLang === 'zh_tw' ? '🔊 朗讀' : '🔊 朗读' }}</span>
                   </button>
                   <button
-                    v-if="SHOW_ELEVENLABS_TTS"
+                    v-if="SHOW_ELEVENLABS_TTS && canReadAloud(msg)"
                     type="button"
                     class="qa-tts-btn qa-tts-btn--elevenlabs"
                     :disabled="ttsState(msg) === 'loading' && ttsMsgEngine.get(msg.id) === 'elevenlabs'"
@@ -427,6 +427,7 @@ import {
   stripOaMarks,
   textForEnTranslation,
 } from '../utils/organicOutline'
+import { ttsSourceText } from '../utils/ttsText'
 import { message } from 'ant-design-vue'
 import BibleMessage from './BibleMessage.vue'
 import { AuthExpiredError, authFetch, clearAuth, getToken, isTokenExpired, handleUnauthorized } from '@/utils/auth'
@@ -783,13 +784,14 @@ const failCopy = computed(() => {
 
 const usageDisplayText = computed(() => {
   const { used, limit } = dailyUsage.value
+  if (limit === -1) return headerLang.value === 'en' ? `Today ${used}/∞` : `今日 ${used}/不限`
   if (headerLang.value === 'en') return `Today ${used}/${limit}`
   return `今日 ${used}/${limit}`
 })
 
 const usageLevelClass = computed(() => {
   const { used, limit } = dailyUsage.value
-  if (limit > 0 && used >= limit) return 'qa-daily-usage--danger'
+  if (limit >= 0 && used >= limit) return 'qa-daily-usage--danger'
   if (limit > 0 && used >= limit * 0.8) return 'qa-daily-usage--warn'
   return ''
 })
@@ -799,9 +801,10 @@ async function fetchDailyUsage() {
     const res = await authFetch('/api/qa/auth/usage')
     if (!res.ok) return
     const data = await res.json()
+    const limit = Number(data.limit ?? 30)
     dailyUsage.value = {
       used: Number(data.used) || 0,
-      limit: Number(data.limit) || 30,
+      limit: Number.isFinite(limit) ? limit : 30, // 0（禁用）和 -1（不限）都是有效值
     }
   } catch (e) {
     if (e instanceof AuthExpiredError) return
@@ -810,7 +813,11 @@ async function fetchDailyUsage() {
 
 function incrementDailyUsageLocal() {
   const { used, limit } = dailyUsage.value
-  if (limit <= 0) return
+  if (limit === 0) return
+  if (limit === -1) {
+    dailyUsage.value = { used: used + 1, limit }
+    return
+  }
   dailyUsage.value = { used: Math.min(used + 1, limit), limit }
 }
 
@@ -885,6 +892,11 @@ const ttsActiveRequests = ref(new Set())
 const ttsDestroyed = ref(false)
 const ttsProgressPct = ref(0)
 
+/** 纯纲目、或分不出纲目部分的译文不朗读，不显示按钮 */
+function canReadAloud(msg) {
+  return ttsSourceText(msg).trim() !== ''
+}
+
 function ttsProgress(msg) {
   if (ttsMsgId.value !== msg.id) return ''
   if (ttsProgressPct.value <= 0) return ''
@@ -912,6 +924,16 @@ function stopTTS() {
   ttsProgressPct.value = 0
 }
 
+/** 取后端返回的中文提示 */
+async function errorDetail(res, fallback) {
+  try {
+    const { detail } = await res.json()
+    return typeof detail === 'string' && detail ? detail : fallback
+  } catch {
+    return fallback
+  }
+}
+
 async function toggleTTS(msg, engine = 'google') {
   const currentEngine = ttsMsgEngine.value.get(msg.id)
   if (ttsMsgId.value === msg.id && currentEngine === engine) {
@@ -936,12 +958,7 @@ async function toggleTTS(msg, engine = 'google') {
   const currentMsgId = msg.id
 
   const lang = msg.currentLang || 'zh'
-  let rawText = ''
-  if (lang === 'en') rawText = msg.translatedAnswers?.en?.answer || msg.answer || ''
-  else rawText = msg.answer || '' // 简体和繁体都读简体原文
-  console.log('[TTS] msg.id:', msg.id, 'currentLang:', msg.currentLang, 'answer前20:', (msg.answer || '').substring(0, 20), 'zh_tw:', msg.translatedAnswers?.zh_tw?.answer?.substring(0, 20))
-
-  const plainText = await prepareTextForTTS(stripOaMarks(rawText), lang)
+  const plainText = await prepareTextForTTS(ttsSourceText(msg), lang)
   if (!plainText || ttsMsgId.value !== currentMsgId) {
     if (ttsMsgId.value === currentMsgId) ttsMsgId.value = null
     return
@@ -1012,6 +1029,13 @@ async function toggleTTS(msg, engine = 'google') {
         const voice = lang === 'en' ? 'Joanna' : 'Zhiyu'
         const params = new URLSearchParams({ text: chunks[i], voice })
         res = await fetch(`${POLLY_API}/?${params}`, { signal: ctrl.signal })
+      }
+      if (res.status === 429 && !ttsDestroyed.value) {
+        const detail = await errorDetail(res, '今日朗读次数已达上限，请明天再来')
+        if (ttsDestroyed.value) return
+        stopTTS()
+        message.warning(detail)
+        return
       }
       if (!res.ok || ttsDestroyed.value) {
         if (engine === 'elevenlabs') {
@@ -1110,6 +1134,10 @@ async function switchLang(msg, lang, { auto = false } = {}) {
         cache_key: keepHead ? '' : msg.cache_key || '',
       }),
     })
+    if (res.status === 429) {
+      message.warning(await errorDetail(res, '今日英文翻译次数已达上限，请明天再来'))
+      return
+    }
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`)
     }
@@ -1195,6 +1223,10 @@ async function uploadAudio() {
       method: 'POST',
       body: formData,
     })
+    if (res.status === 429) {
+      message.warning(await errorDetail(res, '今日语音输入次数已达上限，请明天再来'))
+      return
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = await res.json()
     const text = (data?.text || '')

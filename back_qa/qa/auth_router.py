@@ -6,16 +6,19 @@ from __future__ import annotations
 import os
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from back_qa.qa.auth import (
+    check_and_increment_daily_usage,
     create_invite_code,
     create_token,
     create_user,
+    get_all_usage,
     get_daily_usage,
     list_invite_codes,
     list_users,
     set_user_daily_limit,
+    set_user_limits,
     use_invite_code,
     verify_token,
     verify_user,
@@ -72,6 +75,22 @@ def _require_user(request: Request) -> str:
     if not username:
         raise HTTPException(status_code=401, detail="token 无效或已过期")
     return username
+
+
+_FEATURE_NAMES = {"qa": "问答", "tts": "朗读", "asr": "语音输入", "translate_en": "英文翻译"}
+
+
+def charge_daily_usage(username: str, feature: str) -> None:
+    """扣一次每日次数；超限或已禁用时抛 429。"""
+    usage = check_and_increment_daily_usage(username, feature)
+    if usage["allowed"]:
+        return
+    name = _FEATURE_NAMES[feature]
+    if usage["limit"] == 0:
+        detail = f"您的账号未开通{name}功能，请联系管理员"
+    else:
+        detail = f"今日{name}次数已达上限（{usage['limit']}次），请明天再来"
+    raise HTTPException(status_code=429, detail=detail)
 
 
 def _check_admin(request: Request) -> None:
@@ -152,15 +171,43 @@ async def invites(request: Request):
 
 
 class SetLimitRequest(BaseModel):
-    daily_limit: int
+    daily_limit: int = Field(le=1_000_000)
+
+
+class UserLimits(BaseModel):
+    """四项每日上限：-1 = 不限，0 = 禁用。缺一项都不接受。"""
+
+    qa: int = Field(ge=-1, le=1_000_000)
+    tts: int = Field(ge=-1, le=1_000_000)
+    asr: int = Field(ge=-1, le=1_000_000)
+    translate_en: int = Field(ge=-1, le=1_000_000)
+
+
+@router.get("/api/qa/auth/users/{username}/limits")
+async def get_limits(username: str, request: Request):
+    """管理员：某用户四项的上限与今日已用。"""
+    _check_admin(request)
+    usage = get_all_usage(username)
+    if usage is None:
+        raise HTTPException(status_code=404, detail=f"用户 {username!r} 不存在")
+    return {"username": username, "usage": usage}
+
+
+@router.post("/api/qa/auth/users/{username}/limits")
+async def set_limits(username: str, req: UserLimits, request: Request):
+    """管理员：一次保存四项上限。"""
+    _check_admin(request)
+    if not set_user_limits(username, req.model_dump()):
+        raise HTTPException(status_code=404, detail=f"用户 {username!r} 不存在")
+    return {"ok": True, "username": username, "usage": get_all_usage(username)}
 
 
 @router.post("/api/qa/auth/users/{username}/limit")
 async def set_limit(username: str, req: SetLimitRequest, request: Request):
     """管理员：设置指定用户的每日问答上限。"""
     _check_admin(request)
-    if req.daily_limit < 0:
-        raise HTTPException(status_code=400, detail="daily_limit 不能为负数")
+    if req.daily_limit < -1:
+        raise HTTPException(status_code=400, detail="daily_limit 不能小于 -1（-1 = 不限，0 = 禁用）")
     ok = set_user_daily_limit(username, req.daily_limit)
     if not ok:
         raise HTTPException(status_code=404, detail=f"用户 {username!r} 不存在")

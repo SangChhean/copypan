@@ -16,6 +16,14 @@ DB_PATH = Path(__file__).resolve().parent / "qa_users.db"
 JWT_ALGORITHM = "HS256"
 TOKEN_EXPIRE_DAYS = 7
 
+# 每日限额：功能 → (今日次数列, 上限列)。提问沿用原有两列。上限 -1 = 不限，0 = 禁用
+USAGE_COLUMNS = {
+    "qa": ("daily_count", "daily_limit"),
+    "tts": ("tts_count", "tts_limit"),
+    "asr": ("asr_count", "asr_limit"),
+    "translate_en": ("translate_en_count", "translate_en_limit"),
+}
+
 JWT_SECRET = os.environ.get("QA_JWT_SECRET", "").strip()
 if not JWT_SECRET:
     raise RuntimeError("未配置 QA_JWT_SECRET")
@@ -93,56 +101,76 @@ def init_db() -> None:
         except Exception:
             pass  # 字段已存在时忽略
 
+        # 迁移：朗读、语音输入、英文翻译的次数与上限（默认不限）
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        for feature, (count_col, limit_col) in USAGE_COLUMNS.items():
+            if feature == "qa":
+                continue
+            for col, default in ((count_col, 0), (limit_col, -1)):
+                if col not in existing:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER NOT NULL DEFAULT {default}")
+        conn.commit()
 
-def check_and_increment_daily_usage(username: str) -> dict:
+
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def check_and_increment_daily_usage(username: str, feature: str = "qa") -> dict:
     """
-    检查并递增每日用量。
+    检查并递增某项功能的每日用量。上限 -1 = 不限（仍计次数），0 = 禁用。
     返回 {"allowed": True/False, "used": int, "limit": int}
-    跨天自动重置计数。
+    跨天（UTC）自动重置计数；检查与递增在同一个写事务里，并发时不会超额。
     """
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    count_col, limit_col = USAGE_COLUMNS[feature]
+    today = _today()
     conn = _connect()
+    conn.isolation_level = None  # 自己管理事务
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT daily_count, daily_date, daily_limit FROM users WHERE username = ?",
+            f"SELECT {count_col}, {limit_col}, daily_date FROM users WHERE username = ?",
             (username,),
         ).fetchone()
         if not row:
             return {"allowed": False, "used": 0, "limit": 0}
-        count, date_str, daily_limit = row
+        count, limit, date_str = row
         if date_str != today:
             count = 0
+        if limit != -1 and count >= limit:
+            return {"allowed": False, "used": count, "limit": limit}
 
-        if count >= daily_limit:
-            return {"allowed": False, "used": count, "limit": daily_limit}
+        if date_str != today:
+            # 各项共用 daily_date，换日时一起归零
+            zeros = ", ".join(f"{c} = 0" for c, _ in USAGE_COLUMNS.values())
+            conn.execute(f"UPDATE users SET {zeros}, daily_date = ? WHERE username = ?", (today, username))
+        conn.execute(f"UPDATE users SET {count_col} = ? WHERE username = ?", (count + 1, username))
+        conn.execute("COMMIT")
+        return {"allowed": True, "used": count + 1, "limit": limit}
+    finally:
+        conn.close()  # 没有 COMMIT 的事务随之回滚
 
-        conn.execute(
-            "UPDATE users SET daily_count = ?, daily_date = ? WHERE username = ?",
-            (count + 1, today, username),
-        )
-        conn.commit()
-        return {"allowed": True, "used": count + 1, "limit": daily_limit}
+
+def get_all_usage(username: str) -> dict | None:
+    """各项功能的今日已用与上限；用户不存在返回 None。"""
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
     finally:
         conn.close()
+    if not row:
+        return None
+    fresh = row["daily_date"] == _today()
+    return {
+        feature: {"used": row[count_col] if fresh else 0, "limit": row[limit_col]}
+        for feature, (count_col, limit_col) in USAGE_COLUMNS.items()
+    }
 
 
 def get_daily_usage(username: str) -> dict:
-    """只查询当日用量，不递增。"""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    conn = _connect()
-    try:
-        row = conn.execute(
-            "SELECT daily_count, daily_date, daily_limit FROM users WHERE username = ?",
-            (username,),
-        ).fetchone()
-        if not row:
-            return {"used": 0, "limit": 0}
-        count, date_str, daily_limit = row
-        if date_str != today:
-            count = 0
-        return {"used": count, "limit": daily_limit}
-    finally:
-        conn.close()
+    """只查询当日提问用量，不递增。"""
+    usage = get_all_usage(username)
+    return usage["qa"] if usage else {"used": 0, "limit": 0}
 
 
 def create_invite_code(code: str) -> bool:
@@ -205,6 +233,15 @@ def set_user_daily_limit(username: str, daily_limit: int) -> bool:
         return cur.rowcount > 0
 
 
+def set_user_limits(username: str, limits: dict[str, int]) -> bool:
+    """一次设置多项上限；一条 UPDATE，全部成功或全部不改。"""
+    sets = ", ".join(f"{USAGE_COLUMNS[feature][1]} = ?" for feature in limits)
+    with _connect() as conn:
+        cur = conn.execute(f"UPDATE users SET {sets} WHERE username = ?", (*limits.values(), username))
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def verify_user(username: str, password: str) -> bool:
     username = (username or "").strip()
     password = password or ""
@@ -246,15 +283,28 @@ def verify_token(token: str) -> str | None:
 
 
 def list_users() -> list[dict]:
+    """用户列表，附今日提问次数与上限。"""
+    today = _today()
     with _connect() as conn:
         rows = conn.execute(
             """
-            SELECT id, username, created_at
+            SELECT id, username, created_at, daily_limit AS qa_limit,
+                   CASE WHEN daily_date = ? THEN daily_count ELSE 0 END AS qa_used
             FROM users
             ORDER BY id DESC
-            """
+            """,
+            (today,),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def feedback_usernames() -> dict[str, str]:
+    """有反馈的 request_id → 用户名（给以前的费用记录补上用户）。"""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT request_id, username FROM feedback WHERE request_id != '' AND username != '' ORDER BY id"
+        ).fetchall()
+    return {row["request_id"]: row["username"] for row in rows}
 
 
 def delete_user(username: str) -> bool:

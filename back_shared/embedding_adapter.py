@@ -7,6 +7,8 @@ profile="kg_rag"：OpenRouter Qwen3-Embedding-8B，1024 维。
 import logging
 import os
 
+from back_shared import usage_context
+
 logger = logging.getLogger(__name__)
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
@@ -30,6 +32,7 @@ async def get_embeddings(texts: list[str]) -> list[list[float]]:
     client = _get_kg_rag_client()
     if not client:
         raise ValueError("Embedding 需要配置 OPENROUTER_API_KEY")
+    call = usage_context.begin_call("openrouter", EMBEDDING_KG_MODEL, "embedding")
     try:
         r = await client.embeddings.create(
             model=EMBEDDING_KG_MODEL,
@@ -39,6 +42,10 @@ async def get_embeddings(texts: list[str]) -> list[list[float]]:
     except Exception as e:
         logger.error("OpenRouter Embedding 请求失败: %s", e)
         raise
+    else:
+        call.done(getattr(r, "usage", None), model=getattr(r, "model", None))
+    finally:
+        call.fail()  # 已 done 时不起作用；失败、取消时留一条没有费用的状态
     order = {d.index: d.embedding for d in r.data}
     return [order[i] for i in range(len(texts))]
 

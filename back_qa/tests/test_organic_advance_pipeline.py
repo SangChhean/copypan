@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """「生机关联的进展」接入 qa_service 的离线测试。
 
-替换 judge / _detect_targeted / Step1-4 / 检索 / 经文流水线 / Redis，不发任何网络请求。
+替换 judge / _detect_targeted / v2.3 流程（理解、检索、把关、提纲、写作）/ 经文流水线 / Redis，不发任何网络请求。
 运行：
     python -m unittest back_qa.tests.test_organic_advance_pipeline -v
 """
@@ -21,9 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from back_qa.qa import bible_service, dependencies  # noqa: E402
+from back_qa.qa import answer_v2, bible_service, dependencies, pipeline_v2  # noqa: E402
 from back_qa.qa import organic_advance as oa  # noqa: E402
 from back_qa.qa import qa_service as qs  # noqa: E402
+from back_qa.qa.prompts import NOT_FOUND_ANSWER  # noqa: E402
 
 MIXED_Q = "神的经纶在职事中如何发展？它和神的分赐有什么关系？"
 REMAINING = "神的经纶和神的分赐有什么关系？"
@@ -70,6 +71,22 @@ def _oa_result(titles=("神的经纶",), remaining="", truncated=False, lang="zh
         "lang": lang,
         "traditional": traditional,
     }
+
+
+class FakeRewriter:
+    """不改写引文，只在最后给出书目。"""
+
+    def __init__(self, passages):
+        self.stats = {}
+
+    def feed(self, text):
+        return text
+
+    def finish(self):
+        return ""
+
+    def bibliography(self):
+        return ["1 某书"]
 
 
 class Harness:
@@ -125,19 +142,29 @@ class Harness:
     async def firewall(self, question):
         return None
 
-    async def step2(self, *a, **kw):
-        return [{"chunk_id": "c1", "text": "段落", "book_title": "书", "source_zh": "某书"}]
+    async def retrieve(self, und, es_client, params=None):
+        return [{"chunk_id": "c1", "text": "段落", "book_title": "书", "source_zh": "某书"}], []
 
-    async def step3(self, rewritten_query, passages):
-        return self.relevant, 0.002
+    async def retrieve_retry(self, *a, **kw):
+        return [], []
 
-    async def step4(self, question, *a, **kw):
-        self.step4_prompts.append(question)
-        return AI_ANSWER, ["1 某书"], 0.05
+    async def passage_judge(self, und, passages):
+        return {"keep": list(passages) if self.relevant else [],
+                "verdict": "够" if self.relevant else "不够", "cost_usd": 0.002}
 
-    async def step4_stream(self, prompt):
+    async def expand_neighbors(self, passages, es_client):
+        return passages, {}
+
+    async def prepare_write(self, ctx):
+        return {"prompt": ctx["question"], "kwargs": {}, "plan": None, "plan_cost": 0.0, "plan_ms": 0}
+
+    async def write(self, prompt, model, **kw):
         self.step4_prompts.append(prompt)
-        for t in AI_TOKENS:
+        return AI_ANSWER, SimpleNamespace(input_tokens=0, output_tokens=5000)  # Sonnet: 0.05
+
+    async def step4_stream(self, prompt, extra_kwargs=None):
+        self.step4_prompts.append(prompt)
+        for t in AI_TOKENS[:-1]:  # 引用书目由程序补在最后
             yield ("token", t)
         yield ("usage", SimpleNamespace(input_tokens=0, output_tokens=0))
 
@@ -150,14 +177,20 @@ class Harness:
     def __enter__(self):
         s = self._stack
         self._real_prefilter = oa.prefilter
+        self.call_llm = self.write  # 固定成同一个对象，供 judge 用 is 比较
         s.enter_context(mock.patch.object(oa, "judge", self.judge))
         s.enter_context(mock.patch.object(oa, "prefilter", self.prefilter))
         s.enter_context(mock.patch.object(qs, "_detect_targeted", self.detect))
-        s.enter_context(mock.patch.object(qs, "_step1", self.step1))
+        s.enter_context(mock.patch.object(qs, "_call_llm", self.call_llm))
+        s.enter_context(mock.patch.object(pipeline_v2, "understand", self.step1))
+        s.enter_context(mock.patch.object(pipeline_v2, "retrieve", self.retrieve))
+        s.enter_context(mock.patch.object(pipeline_v2, "retrieve_retry", self.retrieve_retry))
+        s.enter_context(mock.patch.object(pipeline_v2, "judge", self.passage_judge))
+        s.enter_context(mock.patch.object(pipeline_v2, "expand_neighbors", self.expand_neighbors))
+        s.enter_context(mock.patch.object(qs, "_v2_prepare_write", self.prepare_write))
+        s.enter_context(mock.patch.object(answer_v2, "CitationRewriter", FakeRewriter))
+        s.enter_context(mock.patch.object(answer_v2, "rewrite_full", lambda raw, p: (raw, ["1 某书"], {})))
         s.enter_context(mock.patch.object(qs, "_run_firewall", self.firewall))
-        s.enter_context(mock.patch.object(qs, "_step2_with_expansion", self.step2))
-        s.enter_context(mock.patch.object(qs, "_step3", self.step3))
-        s.enter_context(mock.patch.object(qs, "_step4", self.step4))
         s.enter_context(mock.patch.object(qs, "_iter_step4_stream_tokens", self.step4_stream))
         s.enter_context(mock.patch.object(qs, "_get_bible_pipeline_funcs",
                                           lambda: (None, self.bible_pipeline)))
@@ -283,8 +316,8 @@ class MixedTest(unittest.TestCase):
         self.assertEqual(types[0], "organic_advance")
         self.assertEqual(events[0]["text"], _prefix() + _sep())
         self.assertEqual(events[0]["titles"], ["神的经纶"])
-        self.assertEqual(types[1:4], ["step", "step", "step"])
-        self.assertEqual(types[4:-1], ["token"] * len(AI_TOKENS))
+        self.assertEqual(types[1:5], ["step"] * 4)
+        self.assertEqual(types[5:-1], ["token"] * len(AI_TOKENS))
         self._assert_mixed_done(events[-1], h, AI_ANSWER.strip(), cost_extra=0.012)
         self.assertEqual(events[-1]["sources"], ["1 某书"])
         # 剩余问题按自己的问题文字走流程、写缓存；组合答案不写缓存
@@ -372,13 +405,14 @@ class MixedTest(unittest.TestCase):
         self.assertEqual([e["type"] for e in events], ["organic_advance", "done"])
         done = events[-1]
         # found 置为 True：纲目已找到，前端不能显示成「未找到」把纲目藏起来
-        self._assert_mixed_done(done, h, "以下内容未能在职事信息中找到相关依据。", cost_extra=0.012)
+        # v2.3 再检索、再把关一次；没有新材料时不再调用
+        self._assert_mixed_done(done, h, NOT_FOUND_ANSWER, cost_extra=0.012)
         cached = json.loads(h.redis.store[h.cache_key(REMAINING)])
         self.assertFalse(cached["found"])
         for k in qs._OA_KEYS:
             self.assertNotIn(k, cached)
         mon = h.redis.monitor()
-        self.assertEqual(mon[0]["step_fail_stage"], "step3")
+        self.assertEqual(mon[0]["step_fail_stage"], "judge")
         self.assertEqual(mon[0]["intent"], "organic_advance_mixed")
 
     def test_english_separator(self):
