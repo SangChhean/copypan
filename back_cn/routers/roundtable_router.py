@@ -36,6 +36,7 @@ from back_cn.roundtable.step5_service import VERSION_LABELS, build_version_file
 from back_cn.roundtable.task_manager import (
     cleanup_old_tasks,
     create_task,
+    get_owner,
     get_task,
     set_finalize_done,
     set_finalize_error,
@@ -45,6 +46,7 @@ from back_cn.roundtable.task_manager import (
     set_version_error,
     update_version_progress,
 )
+from back_qa.qa import usage_store
 from back_cn.roundtable.usage_tracker import (
     discard_task_usage,
     init_task_usage,
@@ -204,10 +206,10 @@ async def generate_roundtable(request: Request, body: GenerateRoundtableBody):
         )
 
     _cleanup_expired_tasks()
-    task_id = create_task(body.versions, week_number=body.week_number)
+    task_id = create_task(body.versions, week_number=body.week_number, owner=username)
     init_task_usage(task_id, body.versions)
 
-    async def run_background() -> None:
+    async def generate() -> None:
         interrupt_msg = "生成任务被中断（服务重启），请重新生成"
         try:
             unified_fields = await generate_unified_fields(
@@ -307,6 +309,11 @@ async def generate_roundtable(request: Request, body: GenerateRoundtableBody):
             log_task_usage(task_id)
             discard_task_usage(task_id)
 
+    async def run_background() -> None:
+        # 请求早已结束，在后台任务里放好费用上下文；失败退还次数时，已产生的费用照样保留
+        with usage_store.track(username, "roundtable", task_id):
+            await generate()
+
     asyncio.create_task(run_background())
     return {"task_id": task_id}
 
@@ -323,7 +330,7 @@ async def get_task_status(task_id: str, request: Request):
 
 @router.post("/api/cn/roundtable/finalize_one")
 async def finalize_one_version(request: Request, body: FinalizeOneVersionBody):
-    get_current_user(request)
+    user = get_current_user(request)
     _cleanup_expired_tasks()
 
     task = get_task(body.task_id)
@@ -350,7 +357,7 @@ async def finalize_one_version(request: Request, body: FinalizeOneVersionBody):
 
     set_finalize_running(body.task_id, body.version_key)
 
-    async def run_finalize() -> None:
+    async def finalize_file() -> None:
         try:
             path = await asyncio.to_thread(
                 build_version_file,
@@ -381,6 +388,12 @@ async def finalize_one_version(request: Request, body: FinalizeOneVersionBody):
                 body.task_id, body.version_key, "Word文档生成失败，请重试"
             )
 
+    async def run_finalize() -> None:
+        # 排版目前没有付费调用；以后若有，仍归到发起的用户，且不另算一次
+        with usage_store.attach(owner, "roundtable", body.task_id):
+            await finalize_file()
+
+    owner = get_owner(body.task_id) or user["username"]
     asyncio.create_task(run_finalize())
     return {
         "task_id": body.task_id,

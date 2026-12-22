@@ -2,6 +2,7 @@
 """中国站 FastAPI 入口（back_cn），默认端口 8014。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import sys
@@ -107,7 +108,15 @@ async def lifespan(app: FastAPI):
         print(f"[CN] auth DB 初始化失败: {e}")
         raise
 
+    # 费用记录（失败不影响启动）
+    from back_cn import usage_site
+    from back_qa.qa import usage_store
+
+    await asyncio.to_thread(usage_site.start)
+
     yield
+
+    await asyncio.to_thread(usage_store.flush)
 
 
 app = FastAPI(title="Pansearch 中国站", version="0.1.0", lifespan=lifespan)

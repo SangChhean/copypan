@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import uuid
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from back_cn.auth import check_and_increment_daily_usage, get_current_user
+from back_qa.qa import usage_store
 from ai_search.ai_service import ai_service, format_english_bibco_docx
 from features.bible_co.biblecollection import biblecollection
 
@@ -116,19 +118,21 @@ async def outline_translate(request: Request, body: OutlineTranslateRequest):
 
     try:
         if body.direction == "zh2en":
-            out = await asyncio.to_thread(
-                ai_service.translate_outline,
-                body.content,
-                body.outline_topic,
-                False,
-            )
+            with usage_store.track(username, "translate", str(uuid.uuid4())):
+                out = await asyncio.to_thread(
+                    ai_service.translate_outline,
+                    body.content,
+                    body.outline_topic,
+                    False,
+                )
             return {
                 "result": out.get("answer_en"),
                 "title_en": out.get("title_en"),
                 "error": out.get("error"),
             }
         if body.direction == "en2zh":
-            out = await asyncio.to_thread(ai_service.translate_outline_en2zh, body.content)
+            with usage_store.track(username, "translate", str(uuid.uuid4())):
+                out = await asyncio.to_thread(ai_service.translate_outline_en2zh, body.content)
             return {
                 "result": out.get("answer_zh"),
                 "error": out.get("error"),

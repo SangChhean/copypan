@@ -25,6 +25,7 @@ from typing import Any
 
 from back_qa.qa import organic_advance
 from back_qa.qa.dependencies import get_redis_client
+from back_qa.qa.usage_pricing import claude_cost
 from back_shared import usage_context
 
 logger = logging.getLogger("qa")
@@ -259,28 +260,18 @@ async def _call_llm(
 # 费用计算
 # ---------------------------------------------------------------------------
 
-# 美元每百万 token（输入/输出）
-_PRICING: dict[str, tuple[float, float]] = {
-    "claude-opus-4-6":           (5.0,  25.0),
-    "claude-opus-4-7":           (5.0,  25.0),
-    "claude-sonnet-4-6":         (3.0,   15.0),
-    "claude-haiku-4-5-20251001": (1.0,   5.0),
-    "claude-sonnet-5-5":         (2.0,   10.0),
-    "claude-haiku-5-5":          (0.5,   2.5),
-    "claude-opus-5-5":           (4.0,   20.0),
-}
-
 def _calc_cost(model: str, usage: Any) -> float:
-    """根据 usage 对象计算费用（美元）。"""
+    """
+    按统一价格表（usage_pricing）计算一次 Claude 调用的费用（美元）。
+    这里的结果要相加，表里没有的模型只能按 0 计并写日志；费用页会把它标为「没有单价」。
+    """
     if usage is None:
         return 0.0
-    input_tokens = getattr(usage, "input_tokens", 0) or 0
-    output_tokens = getattr(usage, "output_tokens", 0) or 0
-    in_price, out_price = _PRICING.get(model, (3.0, 15.0))
-    return round(
-        input_tokens * in_price / 1_000_000 + output_tokens * out_price / 1_000_000,
-        6,
-    )
+    cost = claude_cost(model, usage)
+    if cost is None:
+        logger.warning("[QA] 价格表里没有 %s，单次费用未计入", model)
+        return 0.0
+    return round(cost, 6)
 
 
 # ---------------------------------------------------------------------------

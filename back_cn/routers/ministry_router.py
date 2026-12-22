@@ -33,6 +33,7 @@ from back_cn.roundtable.step2_service import generate_version
 from back_cn.roundtable.task_manager import (
     cleanup_old_tasks,
     create_task,
+    get_owner,
     get_task,
     set_finalize_done,
     set_finalize_error,
@@ -42,6 +43,7 @@ from back_cn.roundtable.task_manager import (
     set_version_error,
     update_version_progress,
 )
+from back_qa.qa import usage_store
 from back_cn.roundtable.usage_tracker import (
     discard_task_usage,
     init_task_usage,
@@ -123,12 +125,12 @@ async def generate_ministry(request: Request, body: GenerateMinistryBody):
         )
 
     _cleanup_expired_tasks()
-    task_id = create_task([VERSION_KEY], week_number=body.week_number)
+    task_id = create_task([VERSION_KEY], week_number=body.week_number, owner=username)
     init_task_usage(task_id, [VERSION_KEY])
 
     original_texts = build_original_texts(body.text, body.book_name)
 
-    async def run_background() -> None:
+    async def generate() -> None:
         interrupt_msg = "生成任务被中断（服务重启），请重新生成"
         try:
             unified_fields = await generate_unified_fields(
@@ -196,6 +198,11 @@ async def generate_ministry(request: Request, body: GenerateMinistryBody):
             log_task_usage(task_id)
             discard_task_usage(task_id)
 
+    async def run_background() -> None:
+        # 请求早已结束，在后台任务里放好费用上下文；失败退还次数时，已产生的费用照样保留
+        with usage_store.track(username, "ministry_pursuit", task_id):
+            await generate()
+
     asyncio.create_task(run_background())
     return {"task_id": task_id}
 
@@ -212,7 +219,7 @@ async def get_task_status(task_id: str, request: Request):
 
 @router.post("/api/cn/ministry/finalize")
 async def finalize_ministry(request: Request, body: FinalizeMinistryBody):
-    get_current_user(request)
+    user = get_current_user(request)
     _cleanup_expired_tasks()
 
     task = get_task(body.task_id)
@@ -235,7 +242,7 @@ async def finalize_ministry(request: Request, body: FinalizeMinistryBody):
 
     set_finalize_running(body.task_id, VERSION_KEY)
 
-    async def run_finalize() -> None:
+    async def finalize_file() -> None:
         try:
             path = await asyncio.to_thread(
                 build_ministry_file,
@@ -266,6 +273,12 @@ async def finalize_ministry(request: Request, body: FinalizeMinistryBody):
             logger.exception("ministry finalize failed: task=%s", body.task_id)
             set_finalize_error(body.task_id, VERSION_KEY, "Word文档生成失败，请重试")
 
+    async def run_finalize() -> None:
+        # 排版目前没有付费调用；以后若有，仍归到发起的用户，且不另算一次
+        with usage_store.attach(owner, "ministry_pursuit", body.task_id):
+            await finalize_file()
+
+    owner = get_owner(body.task_id) or user["username"]
     asyncio.create_task(run_finalize())
     return {"task_id": body.task_id, "status": "running"}
 

@@ -50,7 +50,7 @@
                 </div>
                 <div class="admin-stat-card">
                   <div class="admin-stat-value">${{ stats.total_cost_usd }}</div>
-                  <div class="admin-stat-label">累计费用</div>
+                  <div class="admin-stat-label">累计费用（旧，不完整）</div>
                 </div>
                 <div class="admin-stat-card">
                   <div class="admin-stat-value">{{ stats.avg_elapsed_ms }}ms</div>
@@ -228,6 +228,10 @@
                   </table>
                 </div>
               </div>
+            </a-tab-pane>
+
+            <a-tab-pane key="cost" tab="费用">
+              <CostPanel />
             </a-tab-pane>
 
             <a-tab-pane key="cache" tab="缓存">
@@ -547,7 +551,7 @@
             <span v-if="item.hint" class="admin-limit-hint">（{{ item.hint }}）</span>
           </div>
           <div class="admin-limit-usage" v-if="limitUsage[item.key]">
-            今日已用 {{ limitUsage[item.key].used ?? 0 }} / {{ limitUsage[item.key].limit ?? 0 }}
+            今日已用 {{ limitUsage[item.key].used ?? 0 }} / {{ limitUsage[item.key].limit === -1 ? '不限' : (limitUsage[item.key].limit ?? 0) }}
           </div>
           <a-input-number v-model:value="limitValues[item.key]" :min="-1" style="width: 120px" />
           <div v-if="limitValues[item.key] === -1" class="admin-limit-note">-1 = 不限次数</div>
@@ -578,6 +582,7 @@ import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import http from '@/utils/http.js'
 import { getUsername } from '@/utils/auth.js'
+import CostPanel from '@/components/CostPanel.vue'
 import DebugPanel from '@/components/DebugPanel.vue'
 
 const AdminCatNode = defineComponent({
@@ -793,7 +798,7 @@ const limitModalOpen = ref(false)
 const limitModalUser = ref('')
 const limitModalLoading = ref(false)
 const limitSaving = ref(false)
-const limitValues = ref({ outline: 3, translate: 3, qa: 3, burden: 20, asr: 20, roundtable: 2, ministry_pursuit: 2, es_search: 1 })
+const limitValues = ref({ outline: 3, translate: 3, qa: 3, burden: 20, asr: 20, roundtable: 2, ministry_pursuit: 2, es_search: 1, tts: -1, translate_en: -1, outline_en: -1 })
 const limitUsage = ref({})
 
 const limitFields = [
@@ -805,6 +810,9 @@ const limitFields = [
   { key: 'roundtable', label: '小排材料制作' },
   { key: 'ministry_pursuit', label: '职事书报追求材料制作' },
   { key: 'es_search', label: '职事信息搜寻' },
+  { key: 'tts', label: '朗读' },
+  { key: 'translate_en', label: '问答英文翻译' },
+  { key: 'outline_en', label: '纲目英译' },
 ]
 
 const matCategories = ref([])

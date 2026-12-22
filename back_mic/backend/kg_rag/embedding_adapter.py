@@ -11,6 +11,8 @@ import logging
 import os
 from typing import Literal
 
+import usage_hook
+
 logger = logging.getLogger(__name__)
 
 Profile = Literal["default", "kg_rag"]
@@ -66,15 +68,19 @@ async def get_embeddings(
         client = _get_kg_rag_client()
         if not client:
             raise ValueError("KG-RAG Embedding 需要配置 OPENROUTER_API_KEY")
+        call = usage_hook.begin_call("openrouter", EMBEDDING_KG_MODEL, "embedding")
         try:
             r = await client.embeddings.create(
                 model=EMBEDDING_KG_MODEL,
                 input=texts,
                 dimensions=EMBEDDING_KG_DIMS,
             )
+            call.done(getattr(r, "usage", None), model=getattr(r, "model", None))
         except Exception as e:
             logger.error("OpenRouter Embedding 请求失败: %s", e)
             raise
+        finally:
+            call.fail()  # 已 done 时不起作用
         order = {d.index: d.embedding for d in r.data}
         return [order[i] for i in range(len(texts))]
 

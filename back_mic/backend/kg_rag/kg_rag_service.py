@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """KgRagService：编排 Step 1→5 全流程与检索/预览。"""
+import usage_hook  # 费用上报，只有全备供应会用到
 import prompt_ab_test  # 【纲目加强要求·测试开关】.env 设 PROMPT_AB_TEST=1 才起作用
 import asyncio
 import hashlib
@@ -818,7 +819,8 @@ async def _call_claude(
                 kwargs["max_tokens"],
                 kwargs["temperature"] if "temperature" in kwargs else "omitted",
             )
-        return client.messages.create(**kwargs)
+        # 在线程里上报：等待方被取消时，这次调用仍会完成并收费
+        return _reported("claude", model, client.messages.create, kwargs, step=diag_step or "")
 
     try:
         msg = await asyncio.to_thread(_sync_create)
@@ -845,6 +847,17 @@ async def _call_claude(
             f"模型未产生正文：stop_reason={stop_reason} max_tokens={max_tokens}"
         )
     return text, usage
+
+
+def _reported(provider: str, model: str, create: Callable[..., Any], kwargs: dict[str, Any], step: str = "") -> Any:
+    """执行一次调用并上报用量。"""
+    call = usage_hook.begin_call(provider, model, step)
+    try:
+        reply = create(**kwargs)
+        call.done(getattr(reply, "usage", None), model=getattr(reply, "model", None))
+        return reply
+    finally:
+        call.fail()  # 已 done 时不起作用
 
 
 def _is_deepseek_kg_model(model: str) -> bool:
@@ -919,7 +932,7 @@ async def _call_openai_kg_rag(
                 kw["instructions"] = sys_text
             if reasoning:
                 kw["reasoning"] = reasoning
-            r = client.responses.create(**kw)
+            r = _reported("openai", api_model, client.responses.create, kw)
             text = getattr(r, "output_text", None)
             if not (text and str(text).strip()) and getattr(r, "output", None):
                 parts: list[str] = []
@@ -951,7 +964,7 @@ async def _call_openai_kg_rag(
         mlow = api_model.lower()
         if not mlow.startswith("gpt-5"):
             kw2["temperature"] = temperature
-        r2 = client.chat.completions.create(**kw2)
+        r2 = _reported("openai", api_model, client.chat.completions.create, kw2)
         if not r2.choices:
             return "", None
         msg = r2.choices[0].message
@@ -990,12 +1003,12 @@ async def _call_deepseek_kg_rag(
         if sys_text:
             messages.append({"role": "system", "content": sys_text})
         messages.append({"role": "user", "content": prompt})
-        r = client.chat.completions.create(
+        r = _reported("deepseek", api_model, client.chat.completions.create, dict(
             model=api_model,
             messages=messages,
             max_tokens=max_tokens,
             temperature=temperature,
-        )
+        ))
         if not r.choices:
             return "", None
         msg = r.choices[0].message
@@ -1323,6 +1336,7 @@ class KgRagService:
                 if cached_raw:
                     cached = json.loads(cached_raw)
                     logger.info(f"[KG-RAG CACHE] hit: key={cache_key}")
+                    usage_hook.mark_cache_hit()
                     return {
                         "query": query,
                         "params": p,

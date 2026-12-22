@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-问答站费用记录：独立数据库 qa_usage.db，与 Redis 监控、qa_users.db 互不影响。
+费用记录（问答站、全备供应共用代码，数据各自独立），与 Redis 监控、用户数据库互不影响。
 
+- configure()：各站启动时设置自己的数据库路径、功能列表和中文名称；没有设置时什么都不记
 - track()：路由里包住一次用户操作（一条 usage_requests），并放好上下文
+- attach()：同一次操作的后续步骤（如另一个请求里的排版），只放上下文，不另算一次
 - _sink()：各付费调用上报到这里，换算费用后写 usage_calls
-- startup()：back_qa 启动时执行，定下「开始统计时间」并导入 Redis 里以前的记录
+- startup()：启动时执行，定下「开始统计时间」并导入 Redis 里以前的记录
 - month_summary() / month_csv()：费用页
 
 写库在单独的线程里进行；失败只写日志。不保存问题、答案、音频或任何用户输入的文字。
@@ -25,15 +27,21 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, AsyncIterator, Iterator
 
-from back_qa.qa.usage_pricing import compute_cost, find_price
+from back_qa.qa.usage_pricing import claude_units, compute_cost, find_price, get_field, int_field
 from back_shared import usage_context
 
 logger = logging.getLogger("qa")
 
-DB_PATH = Path(__file__).resolve().parent / "qa_usage.db"
-FEATURES = ("qa", "tts", "asr", "translate_en")
+DB_PATH: Path | None = None
+FEATURES: dict[str, str] = {}  # 功能 → 费用页与 CSV 里的名称；提问一律叫 "qa"
+
+
+def configure(db_path: Path, features: dict[str, str]) -> None:
+    global DB_PATH, FEATURES
+    DB_PATH, FEATURES = Path(db_path), dict(features)
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS usage_requests (
@@ -164,81 +172,111 @@ atexit.register(flush)
 # ---------------------------------------------------------------------------
 
 @contextlib.contextmanager
+def attach(username: str, feature: str, request_id: str) -> Iterator[usage_context.UsageContext]:
+    """放好费用上下文，不另算一次操作。没有 configure() 时只返回对象，调用不会被记录。"""
+    ctx = usage_context.UsageContext(request_id, username, feature, _sink)
+    if DB_PATH is None:
+        yield ctx
+        return
+    with usage_context.activate(ctx):
+        yield ctx
+
+
+@contextlib.contextmanager
 def track(username: str, feature: str, request_id: str) -> Iterator[usage_context.UsageContext]:
     """
     包住一次用户操作。结束时写一条 usage_requests（缓存命中也算一次）。
     SSE / 流式响应要在生成器内部使用：生成器跑在另一个任务里。
     """
     ts = datetime.now(timezone.utc)
-    ctx = usage_context.UsageContext(request_id, username, feature, _sink)
+    ctx = None
     try:
-        with usage_context.activate(ctx):
+        with attach(username, feature, request_id) as ctx:
             yield ctx
     finally:
-        if not ctx.rejected:
+        if DB_PATH is not None and ctx is not None and not ctx.rejected:
             _enqueue(("usage_requests", {
                 "request_id": request_id, "ts": _iso(ts), "username": username,
                 "feature": feature, "cache_hit": int(ctx.cache_hit),
             }))
 
 
-def _get(obj: Any, *names: str) -> Any:
-    """从 SDK 对象或字典里取第一个有值的字段。"""
-    for name in names:
-        value = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
-        if value is not None:
-            return value
-    return None
+async def track_stream(
+    username: str, feature: str, request_id: str, chunks: AsyncIterator[bytes],
+) -> AsyncIterator[bytes]:
+    """流式响应：在生成器里放好费用上下文（响应在另一个任务里发送）。"""
+    with track(username, feature, request_id):
+        async for chunk in chunks:
+            yield chunk
 
 
-def _int(obj: Any, *names: str) -> int:
-    value = _get(obj, *names) if obj is not None else None
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+def json_or_empty(resp: Any) -> dict:
+    try:
+        data = resp.json()
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
 
 
-def _claude_units(usage: Any) -> dict[str, int]:
-    written = _int(usage, "cache_creation_input_tokens")
-    hour = _int(_get(usage, "cache_creation"), "ephemeral_1h_input_tokens")
-    return {
-        "input": _int(usage, "input_tokens"),
-        "cache_read": _int(usage, "cache_read_input_tokens"),
-        "cache_write_5m": max(written - hour, 0),
-        "cache_write_1h": hour,
-        "output": _int(usage, "output_tokens"),
-    }
+def record_minimax(call: Any, data: dict, text: str) -> None:
+    """MiniMax 出错时也可能返回 200；有计费字符数或有音频才算收费。"""
+    billed = (data.get("extra_info") or {}).get("usage_characters")
+    if billed:
+        call.done({"characters": billed})
+    elif (data.get("data") or {}).get("audio"):
+        # 官方计法：一个中文字算 2 个字符，其他算 1 个
+        call.done({"characters": sum(2 if usage_context.is_cjk(c) else 1 for c in text)}, estimated=True)
 
 
 def _gemini_units(usage: Any) -> dict[str, int]:
-    cached = _int(usage, "cached_content_token_count", "cachedContentTokenCount")
-    prompt = _int(usage, "prompt_token_count", "promptTokenCount")
+    cached = int_field(usage, "cached_content_token_count", "cachedContentTokenCount")
+    prompt = int_field(usage, "prompt_token_count", "promptTokenCount")
     return {
         "input": max(prompt - cached, 0),
         "cache_read": cached,
-        "output": _int(usage, "candidates_token_count", "candidatesTokenCount")
-        + _int(usage, "thoughts_token_count", "thoughtsTokenCount"),
+        "output": int_field(usage, "candidates_token_count", "candidatesTokenCount")
+        + int_field(usage, "thoughts_token_count", "thoughtsTokenCount"),
+    }
+
+
+def _is_openai_text(usage: Any) -> bool:
+    """Chat / Responses 的用量字段；语音转写用的是 input_token_details（单数）。"""
+    return get_field(usage, "prompt_tokens", "input_tokens_details") is not None
+
+
+def _chat_units(usage: Any) -> dict[str, int]:
+    prompt = int_field(usage, "prompt_tokens", "input_tokens")
+    cached = int_field(get_field(usage, "prompt_tokens_details", "input_tokens_details"), "cached_tokens")
+    return {
+        "input": max(prompt - cached, 0),
+        "cache_read": cached,
+        "output": int_field(usage, "completion_tokens", "output_tokens"),
     }
 
 
 def _openai_units(usage: Any) -> dict[str, int]:
-    detail = _get(usage, "input_token_details")
-    audio = _int(detail, "audio_tokens")
+    if _is_openai_text(usage):
+        return _chat_units(usage)
+    detail = get_field(usage, "input_token_details")
+    audio = int_field(detail, "audio_tokens")
     if detail is None:
-        audio = _int(usage, "input_tokens")  # 没有细分时按音频计（见 _sink，标为估算）
+        audio = int_field(usage, "input_tokens")  # 没有细分时按音频计（见 _sink，标为估算）
     return {
-        "input": max(_int(usage, "input_tokens") - audio, 0),
+        "input": max(int_field(usage, "input_tokens") - audio, 0),
         "audio_input": audio,
-        "output": _int(usage, "output_tokens"),
+        "output": int_field(usage, "output_tokens"),
     }
 
 
 _UNITS = {
-    "claude": _claude_units,
+    "claude": claude_units,
     "gemini": _gemini_units,
     "openai": _openai_units,
-    "openrouter": lambda u: {"input": _int(u, "prompt_tokens", "total_tokens")},
-    "jina": lambda u: {"input": _int(u, "total_tokens")},
-    "minimax": lambda u: {"characters": _int(u, "characters")},
-    "elevenlabs": lambda u: {"characters": _int(u, "characters")},
+    "deepseek": _chat_units,
+    "openrouter": lambda u: {"input": int_field(u, "prompt_tokens", "total_tokens")},
+    "jina": lambda u: {"input": int_field(u, "total_tokens")},
+    "minimax": lambda u: {"characters": int_field(u, "characters")},
+    "elevenlabs": lambda u: {"characters": int_field(u, "characters")},
 }
 
 
@@ -253,7 +291,7 @@ def _sink(*, ctx: usage_context.UsageContext, ts: datetime, step: str, provider:
     units = _UNITS[provider](usage) if usage is not None else {}
     if min_output_tokens:
         units["output"] = max(units.get("output", 0), min_output_tokens)
-    billed = _get(usage, "cost") if provider == "openrouter" and usage is not None else None
+    billed = get_field(usage, "cost") if provider == "openrouter" and usage is not None else None
     if any(units.values()) or billed is not None:
         if "characters" in units:
             row["characters"] = units["characters"]
@@ -266,7 +304,7 @@ def _sink(*, ctx: usage_context.UsageContext, ts: datetime, step: str, provider:
         else:
             row["cost_usd"] = compute_cost(find_price(provider, row["model"], ts), units)
         row["no_price"] = int(row["cost_usd"] is None)
-        if provider == "openai" and _get(usage, "input_token_details") is None:
+        if provider == "openai" and get_field(usage, "input_token_details") is None and not _is_openai_text(usage):
             estimated = True
         row["estimated"] = int(estimated)
     elif status == "ok":
@@ -322,7 +360,7 @@ def startup(redis_client: Any, monitor_key: str, usernames: dict[str, str]) -> N
         for m in months:
             logger.info("[usage]   %s：%d 次，$%.4f", m["m"], m["n"], m["usd"])
     except Exception as e:
-        logger.error("[usage] 初始化或导入失败（不影响问答，下次启动再试）: %s", e)
+        logger.error("[usage] 初始化或导入失败（不影响使用，下次启动再试）: %s", e)
 
 
 _TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
@@ -399,7 +437,7 @@ def month_summary(month: str, existing_users: set[str]) -> dict[str, Any]:
             "username": username, "deleted": username not in existing_users,
             "features": {f: {"count": 0, "cost_usd": 0.0, "no_price": 0} for f in FEATURES},
         })
-        return user["features"][feature]
+        return user["features"].setdefault(feature, {"count": 0, "cost_usd": 0.0, "no_price": 0})
 
     for r in counts:
         cell(r["username"], r["feature"])["count"] = r["n"]
@@ -412,6 +450,7 @@ def month_summary(month: str, existing_users: set[str]) -> dict[str, Any]:
 
     return {
         "month": month,
+        "features": [{"key": k, "label": v} for k, v in FEATURES.items()],
         "months": sorted(months | {month, _iso(datetime.now(timezone.utc))[:7]}, reverse=True),
         "start_at": start_at,
         "total_usd": total,
@@ -439,11 +478,10 @@ def _csv_text(value: str) -> str:
 def month_csv(month: str, existing_users: set[str]) -> str:
     """当月按用户汇总（上线后的记录），带 BOM，Excel 可直接打开。"""
     data = month_summary(month, existing_users)
-    names = {"qa": "提问", "tts": "朗读", "asr": "语音输入", "translate_en": "英文翻译"}
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["月份(UTC)", "用户名", "已删除",
-                     *(f"{names[f]}{kind}" for f in FEATURES for kind in ("次数", "费用(美元)")),
+                     *(f"{name}{kind}" for name in FEATURES.values() for kind in ("次数", "费用(美元)")),
                      "合计(美元)", "占比", "没有单价的调用"])
     for u in data["users"]:
         cells = [v for f in FEATURES for v in

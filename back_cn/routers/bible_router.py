@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -14,7 +15,7 @@ from back_cn.auth import (
     get_current_user,
     quota_exceeded_message,
 )
-from back_qa.qa import bible_service
+from back_qa.qa import bible_service, usage_store
 from back_qa.qa.bible_ref_parser import parse_bible_ref
 
 router = APIRouter(tags=["bible"])
@@ -52,7 +53,7 @@ async def bible_query(req: BibleQueryRequest, request: Request):
             detail=quota_exceeded_message("qa", usage["limit"]),
         )
 
-    async def event_generator():
+    async def events():
         try:
             _ensure_bible_loaded()
             if req.book is not None and req.chapter is not None and req.verse is not None:
@@ -106,5 +107,12 @@ async def bible_query(req: BibleQueryRequest, request: Request):
                 yield _sse_line(ev["event"], ev["data"])
         except Exception as e:
             yield _sse_line("error", str(e))
+
+    request_id = str(uuid.uuid4())
+
+    async def event_generator():
+        with usage_store.track(username, "qa", request_id):
+            async for ev in events():
+                yield ev
 
     return EventSourceResponse(event_generator())

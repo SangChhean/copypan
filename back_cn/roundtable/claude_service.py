@@ -8,6 +8,9 @@ from typing import Any, Optional
 
 import anthropic
 
+from back_cn.roundtable.pricing import MODEL
+from back_shared import usage_context
+
 _client: Optional[anthropic.Anthropic] = None
 
 
@@ -19,6 +22,16 @@ def _get_client() -> anthropic.Anthropic:
             raise RuntimeError("CLAUDE_API_KEY 未配置")
         _client = anthropic.Anthropic(api_key=api_key, timeout=600.0, max_retries=5)
     return _client
+
+
+def _record_interrupted(call: Any, stream: Any) -> None:
+    """流式中途断开：输入按已收到的用量，输出按已收到的文字估算（思考内容不返回，会偏低）。"""
+    try:
+        for block in stream.current_message_snapshot.content or []:
+            call.add_output(getattr(block, "text", None) or getattr(block, "thinking", None) or "")
+    except Exception:
+        pass  # 还没收到第一个事件
+    call.interrupted(stream)
 
 
 async def call_sonnet5_high(
@@ -54,17 +67,29 @@ async def call_sonnet5_high(
         else:
             content = prompt
         kwargs = dict(
-            model="claude-sonnet-5",
+            model=MODEL,
             max_tokens=max_tokens,
             thinking={"type": "adaptive"},
             output_config={"effort": effort},
             system=system,
             messages=[{"role": "user", "content": content}],
         )
-        if use_streaming:
-            with client.messages.stream(**kwargs) as stream:
-                return stream.get_final_message()
-        return client.messages.create(**kwargs)
+        # 在线程里上报：等待方被取消时，这次调用仍会完成并收费
+        call = usage_context.begin_call("claude", kwargs["model"], "roundtable")
+        try:
+            if use_streaming:
+                with client.messages.stream(**kwargs) as stream:
+                    try:
+                        reply = stream.get_final_message()
+                    except BaseException:
+                        _record_interrupted(call, stream)
+                        raise
+            else:
+                reply = client.messages.create(**kwargs)
+            call.done(getattr(reply, "usage", None), model=getattr(reply, "model", None))
+            return reply
+        finally:
+            call.fail()  # 已记录时不起作用
 
     msg = await asyncio.to_thread(_sync_create)
 

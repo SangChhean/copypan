@@ -7,6 +7,8 @@ import os
 
 import httpx
 
+import usage_hook
+
 logger = logging.getLogger(__name__)
 
 RERANK_ENDPOINT = "https://api.jina.ai/v1/rerank"
@@ -53,6 +55,17 @@ def _parse_rerank_response(
     return out[:n], scores[:n], False
 
 
+def _record_usage(call, resp: httpx.Response) -> None:
+    """费用上报；没有上下文（aipansearch）时不做事。"""
+    if not call.active:
+        return
+    try:
+        data = resp.json()
+        call.done(data.get("usage"), model=data.get("model"))
+    except Exception:
+        call.done(None)
+
+
 async def rerank(query: str, documents: list[str], top_n: int) -> tuple[list[int], list[float], bool]:
     """
     使用 Jina Reranker v3 对文档按与 query 的相关性重排，返回原始下标列表。
@@ -85,6 +98,7 @@ async def rerank(query: str, documents: list[str], top_n: int) -> tuple[list[int
     resp: httpx.Response | None = None
 
     for attempt in range(2):
+        call = usage_hook.begin_call("jina", RERANK_MODEL, "rerank")
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
                 resp = await client.post(RERANK_ENDPOINT, json=payload, headers=headers)
@@ -104,6 +118,10 @@ async def rerank(query: str, documents: list[str], top_n: int) -> tuple[list[int
                 continue
             logger.warning("[Reranker] 重试仍失败（%s），降级为原序", reason)
             return list(range(n)), [], True
+        finally:
+            if resp is not None and resp.status_code == 200:
+                _record_usage(call, resp)
+            call.fail()  # 已记录时不起作用
 
         if resp is None:
             return list(range(n)), [], True
