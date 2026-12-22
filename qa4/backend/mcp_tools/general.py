@@ -281,6 +281,8 @@ class GeneralTools:
         self.deps = deps
         self.mats = mats
         self.per_call = per_call
+        self.question = ""
+        self._skeleton_given: set[str] = set()
         self._alias: Optional[dict[str, str]] = None
 
     # ---------------- 取定义 ----------------
@@ -322,7 +324,57 @@ class GeneralTools:
         seen.sort(key=lambda x: (abs(len(x) - len(t)), len(x)))
         return seen[:n]
 
-    def get_definition(self, terms: list[str]) -> str:
+    # 大点（壹、贰、叁……）切块
+    _TOP = re.compile(r"^[壹贰叁肆伍陆柒捌玖拾]+[　 ]")
+    _CN_NUM = "壹贰叁肆伍陆柒捌玖拾"
+
+    def _blocks(self, txt: str) -> tuple[str, list[tuple[str, str]]]:
+        """3a/3b 文字 → (读经行, [(大点编号如「贰」, 这一大点的全部行)])。大点前的零散行归「前言」。"""
+        reading = ""
+        blocks: list[list[Any]] = []
+        for raw in (txt or "").splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("读经") and not reading and not blocks:
+                reading = line
+                continue
+            m = self._TOP.match(line)
+            if m:
+                blocks.append([line[: m.end()].strip(), [raw]])
+            elif blocks:
+                blocks[-1][1].append(raw)
+            else:
+                blocks.append(["前言", [raw]])
+        return reading, [(b[0], "\n".join(b[1])) for b in blocks]
+
+    @staticmethod
+    def _bigrams(text: str) -> set[str]:
+        t = re.sub(r"[^\u4e00-\u9fff]", "", text or "")
+        return {t[i:i + 2] for i in range(len(t) - 1)}
+
+    _STOP_BI = {"什么", "怎样", "怎么", "如何", "为什", "么是", "是什", "有什", "关系", "之间", "我们", "这个", "那个", "就是",
+                "可以", "还是", "到底", "意思", "职事", "里面", "的定", "定义"}
+
+    def _score(self, block: str, focus_bi: set[str], other_terms: list[str]) -> float:
+        b = self._bigrams(block)
+        sc = float(len(b & focus_bi))
+        for t in other_terms:
+            if t and t in block:
+                sc += 6.0
+        return sc
+
+    def get_definition(
+        self,
+        terms: list[str],
+        focus: Optional[str] = None,
+        sections: Optional[list[str]] = None,
+        full: bool = False,
+    ) -> str:
+        cfg = getattr(self.deps, "cfg", None) or {}
+        full_limit = int(cfg.get("mcp_definition_full_chars", 8000))
+        part_budget = int(cfg.get("mcp_definition_part_chars", 4000))
+        names: list[str] = []
         out: list[str] = []
         for term in (terms or [])[:4]:
             name = self._resolve_term(term)
@@ -333,30 +385,79 @@ class GeneralTools:
                 else:
                     out.append(f"「{term}」不是真理词典的词条，也没有名字相近的词条；请改用 search_ministry 检索原文。")
                 continue
+            names.append(name)
+        focus_text = f"{self.question}\n{focus or ''}"
+        want = {str(x).strip().replace("－", "-") for x in (sections or []) if str(x).strip()}
+        for name in names:
             row = self.deps.definitions.get(name) or {}
-            parts_out: list[str] = [f"=== 「{name}」的定义（真理词典 3a、3b）==="]
-            for col, tag in (("content_3a", "3a"), ("content_3b", "3b")):
-                txt = str(row.get(col) or "").strip()
-                if not txt:
+            cols = [(tag, str(row.get(col) or "").strip()) for col, tag in (("content_3a", "3a"), ("content_3b", "3b"))]
+            cols = [(tag, txt) for tag, txt in cols if txt]
+            total = sum(len(t) for _, t in cols)
+            others = [n for n in names if n != name]
+            own_bi = self._bigrams(name)
+            focus_bi = (self._bigrams(focus_text) - own_bi) - self._STOP_BI
+            give_all = full or total <= full_limit
+            # 选块
+            chosen: dict[str, set[int]] = {}
+            skeleton: list[str] = []
+            blocks_by_tag: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+            for tag, txt in cols:
+                reading, blocks = self._blocks(txt)
+                blocks_by_tag[tag] = (reading, blocks)
+                for bi, (no, body) in enumerate(blocks):
+                    first = body.splitlines()[0].strip()
+                    head, _src = split_source(first)
+                    skeleton.append(f"{tag}-{no}　{head[len(no):].strip()[:70]}")
+            if give_all:
+                for tag, (_r, blocks) in blocks_by_tag.items():
+                    chosen[tag] = set(range(len(blocks)))
+            elif want:
+                for tag, (_r, blocks) in blocks_by_tag.items():
+                    chosen[tag] = {i for i, (no, _b) in enumerate(blocks) if f"{tag}-{no}" in want}
+            else:
+                scored = []
+                for tag, (_r, blocks) in blocks_by_tag.items():
+                    for i, (no, body) in enumerate(blocks):
+                        scored.append((self._score(body, focus_bi, others), tag, i, len(body)))
+                scored.sort(key=lambda x: -x[0])
+                used = 0
+                for k, (sc, tag, i, ln) in enumerate(scored):
+                    if k >= 2 and (sc <= 0 or used + ln > part_budget):
+                        continue
+                    chosen.setdefault(tag, set()).add(i)
+                    used += ln
+                    if used >= part_budget and k >= 1:
+                        break
+            n_given = sum(len(v) for v in chosen.values())
+            n_all = sum(len(b) for _r, b in blocks_by_tag.values())
+            head_line = f"=== 「{name}」的定义（真理词典 3a、3b，共约 {total} 字）==="
+            parts_out: list[str] = [head_line]
+            if not give_all and name in self._skeleton_given:
+                parts_out.append("（骨架先前已给过）")
+            elif not give_all:
+                self._skeleton_given.add(name)
+                parts_out.append(
+                    f"（定义较长，这里先给全部大点的骨架，和与问题最相关的 {n_given}/{n_all} 个大点全文。"
+                    f"还需要别的大点，请再调用 get_definition，sections 填骨架里的编号如 [\"3a-贰\"]；需要全文填 full=true。）"
+                )
+                parts_out.append("【骨架】\n" + "\n".join(skeleton))
+            for tag, (reading, blocks) in blocks_by_tag.items():
+                idxs = sorted(chosen.get(tag) or [])
+                if not idxs:
                     continue
-                reading, groups = group_outline(txt, f"真理词典「{name}」{tag}")
                 parts_out.append(f"--- {tag} ---")
                 if reading:
                     parts_out.append(reading)
-                for i, (body, src) in enumerate(groups):
-                    book, msg = src_book_message(src)
-                    pid, new = self.mats.add(
-                        f"def:{name}:{tag}:{i}",
-                        body,
-                        src,
-                        book_title=book,
-                        message_title=msg,
-                        index="definition",
-                        kind="定义",
-                        meta={"term": name, "col": tag},
-                    )
-                    m = self.mats.get(pid)
-                    parts_out.append(_fmt(m) if new else f"[P{pid}]（已给过）")
+                for bi in idxs:
+                    no, body = blocks[bi]
+                    _rd, groups = group_outline(body, f"真理词典「{name}」{tag}")
+                    for gi, (gbody, src) in enumerate(groups):
+                        book, msg = src_book_message(src)
+                        pid, new = self.mats.add(
+                            f"def:{name}:{tag}:{bi}:{gi}", gbody, src, book_title=book, message_title=msg,
+                            index="definition", kind="定义", meta={"term": name, "col": tag, "block": no},
+                        )
+                        parts_out.append(_fmt(self.mats.get(pid)) if new else f"[P{pid}]（已给过）")
             out.append("\n".join(parts_out))
         return "\n\n".join(out) or "没有给词条名。"
 
@@ -814,14 +915,22 @@ def build_server(deps: Any, mats: Materials, *, per_call: int = 10) -> tuple[Fas
     cat_text = devine_catalog_text(cat) if cat else "（辩证资料目前不可用）"
 
     @srv.tool()
-    async def get_definition(terms: list[str]) -> str:
-        """取真理词典词条的定义全文（3a、3b，按出处分段编号 [P n]）。
+    async def get_definition(
+        terms: list[str],
+        focus: Optional[str] = None,
+        sections: Optional[list[str]] = None,
+        full: bool = False,
+    ) -> str:
+        """取真理词典词条的定义（3a、3b，按出处分段编号 [P n]）。
 
         用于：问某个真理、某个词的意义、内容，或比较、关联类问题要先知道各词的定义。
         terms：词条名，一次 1–4 个，如 ["神的经纶"]、["魂","灵"]。括号词条两个名字都可以（如「晨兴」）。
+        focus：这次最关心的方面（一句话，如「神的经纶与基督的身体的关系」），用来挑出最相关的部分。
+        定义不长（约 8000 字以内）的给全文；长的先给全部大点的骨架和最相关的几个大点全文，
+        需要别的大点时再取一次，sections 填骨架里的编号（如 ["3a-贰","3b-壹"]），要全文填 full=true。
         不是词条时会给名字相近的词条，可再取。定义不计入检索额度。
         """
-        return await asyncio.to_thread(gt.get_definition, list(terms or []))
+        return await asyncio.to_thread(gt.get_definition, list(terms or []), focus, sections, bool(full))
 
     @srv.tool(description=(
         "取辩证资料（真理辩证、防火墙）的完整纲目，按出处分段编号 [P n]。\n"

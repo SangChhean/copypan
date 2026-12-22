@@ -527,15 +527,13 @@ PROMPTS: dict[str, PromptSpec] = {
     "step7": PromptSpec(version="v1.0", variables=("subquestion", "qtype", "passages", "passage_chars",), text=STEP7_JUDGE),
     "step8": PromptSpec(version="v1.0", variables=("question", "qtype", "understanding", "verdict", "definitions", "layers", "devine", "passages",), text=STEP8_ANSWER),
 }
-
-
 # =====================================================================
 # MCP 模式 · 一般问答（查资料 + 写回答）
 # 调用：pipeline/mcp_general.py　　模型：sonnet 角色（Opus 5.5，adaptive thinking）
 # 改了正文请把 MCP_GENERAL_VERSION 加一（记进处理记录）。
 # =====================================================================
 
-MCP_GENERAL_VERSION = "v0.1"
+MCP_GENERAL_VERSION = "v0.2"
 
 MCP_GENERAL_RESEARCH = """\
 你是 PanAI 4.0 问答的查资料助手。你的任务是：为用户的问题，从职事资料里把回答要用的原文查齐。你现在只查资料，不写回答。
@@ -558,7 +556,8 @@ MCP_GENERAL_RESEARCH = """\
 - 人物生平、召会历史：检索原文，只用原文的记述。
 
 规则：
-- 每一轮可以同时调用几个工具。看过结果再决定下一步；材料够回答了就停，不要为查而查。
+- 第一轮就尽量把需要的工具一次调齐（定义、几个角度的检索、经文可以在同一轮同时调用），之后只在确有缺口时补查；材料够回答了就停，不要为查而查。
+- 取定义时 focus 写上这题最关心的方面；定义很长时会先给骨架和最相关的大点，缺哪个大点再按编号取。
 - 一题最多 8 轮；检索原文累计约 5 万字为上限（定义、辩证资料、经文不计）。
 - 工具返回的每段原文都有编号 [P n]，写作要点里用这个编号指明哪段要用。图谱关系不是原文，没有编号。
 

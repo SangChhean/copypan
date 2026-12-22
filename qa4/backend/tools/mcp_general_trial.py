@@ -77,7 +77,7 @@ def render(item: dict[str, Any], mode: str, r: dict[str, Any]) -> str:
         qs = gen.get("quote_stats") or {}
         lines.append(
             f"- 查资料 {gen.get('research_s')} 秒，{len([x for x in gen.get('rounds') or [] if x.get('calls')])} 轮，"
-            f"材料 {gen.get('passages')} 段，检索原文 {gen.get('retrieved_chars')} 字；"
+            f"材料 {gen.get('passages')} 段（写回答用 {gen.get('write_passages')} 段），检索原文 {gen.get('retrieved_chars')} 字；"
             f"引文 {qs.get('total', 0)} 处（逐字 {qs.get('exact', 0)}、修正 {qs.get('fixed', 0)}、去掉 {qs.get('unmatched', 0)}）；出处 {gen.get('sources')} 个"
         )
         for rd in gen.get("rounds") or []:

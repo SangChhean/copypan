@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Optional
 
 from pipeline.context import RequestContext, step_event
 from pipeline.schemas import Answer, Citation, Plan
@@ -68,8 +69,41 @@ def _history_block(ctx: RequestContext, deps: Any) -> str:
     return ("前面的对话（供理解追问用）：\n" + "\n".join(lines) + "\n\n") if lines else ""
 
 
-def _materials_block(mats: Any) -> str:
-    return "\n\n".join(f"[P{m.pid}]（{m.label}）\n{m.text.strip()}" for m in mats.items)
+def _materials_block(mats: Any, pids: Optional[list[int]] = None) -> str:
+    items = mats.items if not pids else [m for m in mats.items if m.pid in set(pids)]
+    return "\n\n".join(f"[P{m.pid}]（{m.label}）\n{m.text.strip()}" for m in items)
+
+
+_PREF = re.compile(r"P\s*(\d+)(?:\s*[~～\-–—至到]\s*P?\s*(\d+))?")
+
+
+def notes_pids(notes: str, n_items: int) -> list[int]:
+    """写作要点里点到的段号（含 P3~P5 这类范围）。"""
+    out: set[int] = set()
+    for m in _PREF.finditer(notes or ""):
+        a = int(m.group(1))
+        b = int(m.group(2)) if m.group(2) else a
+        if b < a or b - a > 20:
+            b = a
+        for k in range(a, b + 1):
+            if 1 <= k <= n_items:
+                out.add(k)
+    return sorted(out)
+
+
+def pick_for_writing(mats: Any, notes: str, *, min_refs: int = 5) -> Optional[list[int]]:
+    """写回答只给写作要点点到的段落，再加同一出处紧挨的前后段；点到太少就全给（返回 None）。"""
+    refs = notes_pids(notes, len(mats.items))
+    if len(refs) < min_refs:
+        return None
+    keep = set(refs)
+    for k in refs:
+        m = mats.get(k)
+        for j in (k - 1, k + 1):
+            n = mats.get(j)
+            if m and n and n.label == m.label and n.kind == m.kind:
+                keep.add(j)
+    return sorted(keep)
 
 
 def _short(v: Any, n: int = 60) -> Any:
@@ -88,8 +122,9 @@ async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
     cfg = deps.cfg
     max_rounds = int(cfg.get("mcp_general_max_rounds", 8))
     mats = Materials(char_budget=int(cfg.get("mcp_general_char_budget", 50000)))
-    srv, _gt = build_server(deps, mats, per_call=int(cfg.get("mcp_general_per_call", 10)))
+    srv, gt = build_server(deps, mats, per_call=int(cfg.get("mcp_general_per_call", 10)))
     question = ctx.question_orig or ctx.question
+    gt.question = question
     ctx.plan = Plan(main_type="默认", source="mcp_general", understanding="")
     info: dict[str, Any] = {"version": MCP_GENERAL_VERSION, "rounds": [], "notes": "", "stop": ""}
     ctx.record(6, mcp_general=info)
@@ -171,6 +206,8 @@ async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
 
     # ---------------- 写回答 ----------------
     yield step_event(8, "开始", note="资料已备齐，正在写回答…")
+    write_pids = pick_for_writing(mats, notes) if cfg.get("mcp_write_only_noted", True) else None
+    info["write_passages"] = len(write_pids) if write_pids else len(mats.items)
     texts = [m.text for m in mats.items]
     labels = [m.label for m in mats.items]
     rw = CitationRewriter(texts, labels)
@@ -178,7 +215,7 @@ async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
         _history_block(ctx, deps)
         + f"用户的问题：{question}\n\n"
         + f"【写作要点】（查资料时整理的，不给用户看）\n{notes or '（无）'}\n\n"
-        + f"【材料】\n{_materials_block(mats)}"
+        + f"【材料】\n{_materials_block(mats, write_pids)}"
     )
     parts: list[str] = []
     out_parts: list[str] = []
