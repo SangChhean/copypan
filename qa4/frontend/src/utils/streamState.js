@@ -191,7 +191,7 @@ export function renderCitationsMarkdown(text, citations) {
 function decorateInline(chunk) {
   return String(chunk || '')
     .replace(/〔归纳〕/g, '<em class="induction">〔归纳〕</em>')
-    .replace(/【核心要点】/g, '<span class="qa-key-point">【核心要点】</span>')
+    .replace(/【核心要[点點]】|\[(?:Core|Key) Points?\]/g, (m) => `<span class="qa-key-point">${m}</span>`)
     .replace(/「([^」]+)」/g, '<span class="quote">「$1」</span>')
     .replace(/〔未核实〕/g, '<mark class="unverified">〔未核实〕</mark>')
 }
@@ -200,6 +200,12 @@ function decorateInline(chunk) {
  *  相邻正文行用换行连接，空行转段落间距。半行不报错。 */
 export function decorateAnswerHtml(body) {
   return layoutAnswerLines(body, decorateInline)
+}
+
+/** 翻译后的回答：正文里的 [n] 照原文样式改成上标，再按一般回答排版。 */
+export function decorateTranslatedHtml(text) {
+  const withCites = String(text || '').replace(/\[(\d+)\]/g, '\u0000$1\u0001')
+  return decorateAnswerHtml(withCites).replace(/\u0000(\d+)\u0001/g, '<sup class="cite" data-n="$1">[$1]</sup>')
 }
 
 /** 旧版对话记录里存的 html 仍是“\n 分行”的样子：只做分段与粗体，不再套引文标记。 */

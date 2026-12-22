@@ -486,6 +486,7 @@ import {
   renderCitationsMarkdown,
   decorateAnswerHtml,
   relayoutStoredHtml,
+  decorateTranslatedHtml,
   chooseFollowupQuestion,
   truncateHistory,
   formatNotFoundMessage,
@@ -600,10 +601,19 @@ const convs = ref([])
 const convsLoading = ref(false)
 const currentConvId = ref('')
 const sidebarOpen = ref(readSidebarPref())
-const inputPlaceholder =
-  typeof window !== 'undefined' && window.innerWidth <= 768
+const narrowScreen = ref(typeof window !== 'undefined' && window.innerWidth <= 768)
+function onWinResize() {
+  narrowScreen.value = window.innerWidth <= 768
+}
+if (typeof window !== 'undefined') window.addEventListener('resize', onWinResize, { passive: true })
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onWinResize)
+})
+const inputPlaceholder = computed(() =>
+  narrowScreen.value
     ? '请输入问题（简体、繁體、English 皆可）'
-    : '请输入问题（支持简体、繁體、English，切换输入法提问，答案语言自动跟随）'
+    : '请输入问题（支持简体、繁體、English，切换输入法提问，答案语言自动跟随）',
+)
 const currentConvTitle = computed(() => (convs.value.find((c) => c.id === currentConvId.value) || {}).title || '')
 
 function readSidebarPref() {
@@ -924,7 +934,7 @@ function updateSubqProgress(asst, st) {
 function displayHtml(m) {
   if (!m.currentLang || m.currentLang === 'zh') return m.html || ''
   const tr = m.translatedAnswers?.[m.currentLang]
-  if (tr?.answer) return decorateAnswerHtml(tr.answer)
+  if (tr?.answer) return decorateTranslatedHtml(tr.answer)
   return m.translatedHtml || m.html || ''
 }
 
@@ -964,6 +974,16 @@ function compareRoute(m) {
     const info = d.mcp || {}
     const calls = info.calls || []
     const gen = info.general
+    // 合并模式里第一轮就调了定向工具：按定向直出显示，不当一般问答
+    if (info.unified && calls.length) {
+      const parts = calls.map((c) => {
+        const args = Object.entries(c.args || {})
+          .map(([k, v]) => `${k}=${v}`)
+          .join(', ')
+        return `${c.tool}(${args})${c.status ? ' → ' + c.status : ''}`
+      })
+      return `路径：MCP 定向（与查资料合并判断）${parts.join('；')}`
+    }
     if (gen && Array.isArray(gen.rounds)) {
       const rs = gen.rounds
         .filter((r) => (r.calls || []).length)
@@ -972,7 +992,7 @@ function compareRoute(m) {
             const a = Object.entries(c.args || {})
               .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`)
               .join(', ')
-            return `${c.tool}(${a})+${c.new_passages}段`
+            return `${c.tool}(${a})` + (c.new_passages != null ? `+${c.new_passages}段` : '')
           })
           return `第${r.round}轮 ${cs.join('；')}`
         })
