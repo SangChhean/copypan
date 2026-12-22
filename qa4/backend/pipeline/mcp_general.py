@@ -1,0 +1,241 @@
+# -*- coding: utf-8 -*-
+"""MCP 模式 · 一般问答：大模型自己查资料（经 MCP 调工具），再写回答；引文由程序落实。
+
+流程：
+1. 查资料：Opus 5.5 带 5 个工具（取定义、取辩证资料、检索职事原文、查词与词的关系、取经文与注解），
+   每轮看结果决定下一步；材料够了就停，输出「写作要点」（不给用户看）。上限：8 轮、检索原文约 5 万字。
+2. 写回答：把问题、写作要点、全部材料（[P n] 编号）交给 Opus 5.5 流式写；
+   引文写「原文」〔P n〕，程序边收边改：换成真正原文、编号按出处排，书目由程序生成。
+3. 记录：每轮的工具、参数、返回段数、写作要点、引文落实统计，记进 ctx.steps["step6"]["mcp_general"]。
+
+产出事件：step（带 note 进度文字）、token、error；结束时 ctx.answer 已就绪。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any, AsyncIterator
+
+from pipeline.context import RequestContext, step_event
+from pipeline.schemas import Answer, Citation, Plan
+
+logger = logging.getLogger("qa4.mcp_general")
+
+
+def _tool_text(res: Any) -> str:
+    parts = []
+    for c in getattr(res, "content", None) or []:
+        t = getattr(c, "text", None)
+        if t:
+            parts.append(t)
+    if parts:
+        return "\n".join(parts)
+    sc = getattr(res, "structuredContent", None)
+    if isinstance(sc, dict):
+        v = sc.get("result", sc)
+        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    return "（工具无返回）"
+
+
+def _anthropic_tools(listed: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for t in getattr(listed, "tools", None) or []:
+        schema = dict(getattr(t, "inputSchema", None) or {"type": "object", "properties": {}})
+        schema.pop("title", None)
+        props = schema.get("properties") or {}
+        for v in props.values():
+            if isinstance(v, dict):
+                v.pop("title", None)
+        out.append({"name": t.name, "description": t.description or "", "input_schema": schema})
+    if out:
+        out[-1]["cache_control"] = {"type": "ephemeral"}
+    return out
+
+
+def _history_block(ctx: RequestContext, deps: Any) -> str:
+    turns = list(ctx.history or [])[-int(deps.cfg.get("history_turns", 3)):]
+    if not turns:
+        return ""
+    n = int(deps.cfg.get("history_answer_chars", 300))
+    lines = []
+    for h in turns:
+        q = str(h.get("question") or "").strip()
+        a = str(h.get("answer") or "").strip()[:n]
+        if q:
+            lines.append(f"问：{q}\n答：{a}")
+    return ("前面的对话（供理解追问用）：\n" + "\n".join(lines) + "\n\n") if lines else ""
+
+
+def _materials_block(mats: Any) -> str:
+    return "\n\n".join(f"[P{m.pid}]（{m.label}）\n{m.text.strip()}" for m in mats.items)
+
+
+def _short(v: Any, n: int = 60) -> Any:
+    if isinstance(v, str) and len(v) > n:
+        return v[:n] + "…"
+    return v
+
+
+async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from mcp_tools.cite import CitationRewriter
+    from mcp_tools.general import Materials, build_server, progress_text
+    from prompts.prompts import MCP_GENERAL_RESEARCH, MCP_GENERAL_VERSION, MCP_GENERAL_WRITE
+
+    cfg = deps.cfg
+    max_rounds = int(cfg.get("mcp_general_max_rounds", 8))
+    mats = Materials(char_budget=int(cfg.get("mcp_general_char_budget", 50000)))
+    srv, _gt = build_server(deps, mats, per_call=int(cfg.get("mcp_general_per_call", 10)))
+    question = ctx.question_orig or ctx.question
+    ctx.plan = Plan(main_type="默认", source="mcp_general", understanding="")
+    info: dict[str, Any] = {"version": MCP_GENERAL_VERSION, "rounds": [], "notes": "", "stop": ""}
+    ctx.record(6, mcp_general=info)
+    t0 = time.perf_counter()
+
+    yield step_event(6, "开始", note="正在理解问题…")
+    system = [{"type": "text", "text": MCP_GENERAL_RESEARCH, "cacheable": True}]
+    notes = ""
+    async with create_connected_server_and_client_session(srv) as session:
+        listed = await session.list_tools()
+        tools = _anthropic_tools(listed)
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": _history_block(ctx, deps) + f"用户的问题：{question}"}
+        ]
+        for rnd in range(1, max_rounds + 2):
+            step_key = f"mcp_research{rnd}"
+            try:
+                blocks, res = await deps.llm.complete_tools(
+                    "sonnet", system, messages, tools, step=step_key,
+                    max_tokens=int(cfg.get("mcp_general_research_max_tokens", 16000)),
+                )
+            except Exception as e:
+                logger.warning("mcp research round %s failed: %s", rnd, type(e).__name__)
+                info["stop"] = f"error:{type(e).__name__}"
+                ctx.degrade(f"mcp_research:{type(e).__name__}")
+                break
+            ctx.note_llm(step_key, res)
+            uses = [b for b in blocks if b.get("type") == "tool_use"]
+            text = "\n".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text").strip()
+            rec: dict[str, Any] = {"round": rnd, "calls": [], "elapsed_s": round(getattr(res, "elapsed_s", 0) or 0, 1)}
+            info["rounds"].append(rec)
+            if not uses:
+                notes = text
+                info["stop"] = info["stop"] or "done"
+                break
+            if rnd > max_rounds:  # 上限后仍要查：不再执行
+                notes = text
+                info["stop"] = "max_rounds"
+                break
+            messages.append({"role": "assistant", "content": blocks})
+            results: list[dict[str, Any]] = []
+            hint = "、".join(dict.fromkeys(progress_text(u.get("name"), dict(u.get("input") or {})).rstrip("…") for u in uses))
+            yield step_event(6, "进行中", note=hint + "…", round=rnd)
+            for u in uses:
+                name = str(u.get("name") or "")
+                args = dict(u.get("input") or {})
+                n_before = len(mats.items)
+                try:
+                    tres = await session.call_tool(name, args)
+                    content = _tool_text(tres)
+                    is_err = bool(getattr(tres, "isError", False))
+                except Exception as e:
+                    content = f"工具出错（{type(e).__name__}），请换个方法查。"
+                    is_err = True
+                rec["calls"].append(
+                    {"tool": name, "args": {k: _short(v) for k, v in args.items() if v not in (None, "", [])},
+                     "new_passages": len(mats.items) - n_before, "error": is_err}
+                )
+                results.append({"type": "tool_result", "tool_use_id": u.get("id"), "content": content, "is_error": is_err})
+            if rnd == max_rounds:
+                results.append({"type": "text", "text": "已到查资料的轮数上限。请不要再调用工具，直接输出写作要点。"})
+            elif mats.retrieved_chars >= mats.char_budget:
+                results.append({"type": "text", "text": "检索原文已达上限。请不要再调用工具，直接输出写作要点。"})
+            messages.append({"role": "user", "content": results})
+
+    info["notes"] = notes
+    info["passages"] = len(mats.items)
+    info["retrieved_chars"] = mats.retrieved_chars
+    info["research_s"] = round(time.perf_counter() - t0, 1)
+    ctx.record(6, mcp_general=info)
+
+    if not mats.items:
+        ctx.not_found = True
+        text = notes if "范围外" in notes else str(cfg.get("not_found_message"))
+        ctx.answer = Answer(text=text, not_found=True)
+        yield step_event(6, "完成", passages=0)
+        return
+    yield step_event(6, "完成", passages=len(mats.items))
+
+    # ---------------- 写回答 ----------------
+    yield step_event(8, "开始", note="资料已备齐，正在写回答…")
+    texts = [m.text for m in mats.items]
+    labels = [m.label for m in mats.items]
+    rw = CitationRewriter(texts, labels)
+    user = (
+        _history_block(ctx, deps)
+        + f"用户的问题：{question}\n\n"
+        + f"【写作要点】（查资料时整理的，不给用户看）\n{notes or '（无）'}\n\n"
+        + f"【材料】\n{_materials_block(mats)}"
+    )
+    parts: list[str] = []
+    out_parts: list[str] = []
+    try:
+        async for delta in deps.llm.stream(
+            "sonnet", [{"type": "text", "text": MCP_GENERAL_WRITE, "cacheable": True}],
+            [{"role": "user", "content": user}], step="mcp_write",
+            max_tokens=int(cfg.get("mcp_general_write_max_tokens", 20000)),
+        ):
+            parts.append(delta)
+            s = rw.feed(delta)
+            if s:
+                out_parts.append(s)
+                yield {"event": "token", "text": s}
+        tail = rw.finish()
+        if tail:
+            out_parts.append(tail)
+            yield {"event": "token", "text": tail}
+        ctx.note_llm("mcp_write", getattr(deps.llm, "last_stream_result", None))
+    except Exception as e:
+        ctx.degrade(f"mcp_write:{type(e).__name__}")
+        ctx.record(8, stream_error=type(e).__name__)
+        yield {"event": "error", "message": "生成回答时出错，已发出的文字作废", "invalidate_streamed": True}
+        ctx.answer = Answer(text="未能生成完整回答（已降级）。", degraded=True)
+        return
+
+    body = "".join(out_parts).strip()
+    cites: list[Citation] = []
+    for lab, n in sorted(rw.num_of_label.items(), key=lambda kv: kv[1]):
+        m = mats.get(rw.first_pid_of_label.get(lab, 0))
+        if m is None:
+            continue
+        cites.append(
+            Citation(
+                n=n,
+                book_title=m.book_title or lab,
+                message_title=m.message_title,
+                location=dict(m.location or {}),
+                index=m.index,
+                source_en=(m.location or {}).get("source_en") or None,
+            )
+        )
+    ctx.answer = Answer(text=body, citations=cites)
+    used_kinds: dict[str, int] = {}
+    for lab, pid in rw.first_pid_of_label.items():
+        m = mats.get(pid)
+        if m:
+            used_kinds[m.kind] = used_kinds.get(m.kind, 0) + 1
+    ctx.record(
+        8,
+        mcp_write=True,
+        raw_chars=sum(len(p) for p in parts),
+        quote_stats={k: v for k, v in rw.stats.items()},
+        sources=len(cites),
+        used_kinds=used_kinds,
+    )
+    info["quote_stats"] = {k: v for k, v in rw.stats.items() if k != "unmatched_examples"}
+    info["sources"] = len(cites)
+    ctx.record(6, mcp_general=info)
+    yield step_event(8, "完成")

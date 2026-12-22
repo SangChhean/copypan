@@ -93,7 +93,14 @@ def _done_payload(ctx: RequestContext) -> dict[str, Any]:
         "choose_candidates": list(ans.choose_candidates or []),
         "rule_hits": list(ctx.rule_hits or []),
         "mode": ctx.mode,
-        "mcp": ((ctx.steps.get("step3") or {}).get("mcp") if ctx.mode == "mcp" else None),
+        "mcp": (
+            {
+                **((ctx.steps.get("step3") or {}).get("mcp") or {}),
+                "general": (ctx.steps.get("step6") or {}).get("mcp_general"),
+            }
+            if ctx.mode == "mcp"
+            else None
+        ),
     }
     try:
         from core.debug_trace import print_request_trace
@@ -257,6 +264,34 @@ async def run_pipeline(
         else:
             # 规则查表为同步计算：放后台线程，不卡住同时进行的其他请求
             rule_plan = await asyncio.to_thread(step03_plan.try_rule_short_circuit, ctx, deps)
+        if rule_plan is None and ctx.mode == "mcp" and cfg.get("mcp_general_enabled", True):
+            # ---- MCP 一般问答：大模型自己查资料（工具）→ 写回答（引文由程序落实）----
+            from pipeline import mcp_general
+
+            ctx.record(2, skipped=True, reason="mcp_general")
+            yield step_event(3, "完成")
+            stream_ok = True
+            async for ev in mcp_general.run(ctx, deps):
+                if ev.get("event") == "error":
+                    stream_ok = False
+                yield ev
+            if ctx.plan is None:
+                from pipeline.schemas import Plan as _Plan
+
+                ctx.plan = _Plan(main_type="默认", source="mcp_general")
+            yield step_event(9, "开始")
+            payload = {
+                "answer": ctx.answer.model_dump(),
+                "plan": ctx.plan.model_dump() if ctx.plan else None,
+                "citations": [c.model_dump() for c in ctx.answer.citations],
+            }
+            # MCP 一般问答先不写缓存（缓存键不分模式，避免与九步流程的答案互相串用）
+            cached = False
+            ctx.record(9, cached=cached)
+            await asyncio.to_thread(step09_record.write_trace, ctx, deps)
+            yield step_event(9, "完成")
+            yield _done_payload(ctx)
+            return
         if rule_plan is not None:
             ctx.plan = rule_plan
             ctx.record(2, skipped=True, reason="rule_short_circuit")

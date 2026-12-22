@@ -65,7 +65,7 @@
             </div>
             <div v-if="m.loading" class="qa-loading">
               <a-spin size="small" />
-              <span class="qa-loading-text">{{ m.stepHint ? ('进行中… ' + m.stepHint) : '正在检索职事信息…' }}</span>
+              <span class="qa-loading-text">{{ m.stepHint ? (m.stepHint.startsWith('正在') || m.stepHint.startsWith('资料') ? m.stepHint : '进行中… ' + m.stepHint) : '正在检索职事信息…' }}</span>
             </div>
 
             <div v-if="m.plan && !m.loading" class="qa-plan">
@@ -775,6 +775,26 @@ function compareRoute(m) {
   if (m.compare?.mode === 'mcp') {
     const info = d.mcp || {}
     const calls = info.calls || []
+    const gen = info.general
+    if (gen && Array.isArray(gen.rounds)) {
+      const rs = gen.rounds
+        .filter((r) => (r.calls || []).length)
+        .map((r) => {
+          const cs = (r.calls || []).map((c) => {
+            const a = Object.entries(c.args || {})
+              .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`)
+              .join(', ')
+            return `${c.tool}(${a})+${c.new_passages}段`
+          })
+          return `第${r.round}轮 ${cs.join('；')}`
+        })
+      const qs = gen.quote_stats || {}
+      return (
+        `路径：MCP 一般问答（${rs.length} 轮查资料，材料 ${gen.passages || 0} 段，检索原文 ${gen.retrieved_chars || 0} 字，` +
+        `查资料 ${gen.research_s || 0} 秒；引文 ${qs.total || 0} 处：逐字 ${qs.exact || 0}、修正 ${qs.fixed || 0}、去掉 ${qs.unmatched || 0}；出处 ${gen.sources || 0} 个）\n` +
+        rs.join('\n')
+      )
+    }
     if (!calls.length) return '路径：未调用工具（按一般问答）'
     const parts = calls.map((c) => {
       const args = Object.entries(c.args || {})
@@ -921,7 +941,9 @@ async function streamInto(asst, q, opts = {}) {
     await streamAsk(q, opts.history ?? historyPayload(), async (ev) => {
       st = applyEvent(st, ev)
       if (ev.event === 'step') {
-        asst.stepHint = `步骤 ${ev.step}` + (ev.subq != null ? ` · 子问题 ${ev.subq}` : '')
+        asst.stepHint = ev.note
+          ? ev.note
+          : `步骤 ${ev.step}` + (ev.subq != null ? ` · 子问题 ${ev.subq}` : '')
         updateSubqProgress(asst, st)
       }
       if (ev.event === 'plan') {
@@ -1721,6 +1743,7 @@ async function stopAndTranscribe() {
   color: var(--color-text-secondary);
   font-size: 12px;
   word-break: break-all;
+  white-space: pre-line;
 }
 .qa-compare-btn { margin-left: 6px; }
 @media (max-width: 768px) {
