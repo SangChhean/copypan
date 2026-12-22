@@ -19,12 +19,13 @@ import os
 import re
 import sys
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any
 
 from back_qa.qa import organic_advance
 from back_qa.qa.dependencies import get_redis_client
+from back_shared import usage_context
 
 logger = logging.getLogger("qa")
 
@@ -228,8 +229,10 @@ async def _call_llm(
         messages=[{"role": "user", "content": prompt}],
     )
     kwargs.update(extra_kwargs if extra_kwargs is not None else _model_extra_kwargs(model, temperature))
+    call = usage_context.begin_call("claude", model)
     try:
         msg = await client.messages.create(**kwargs)
+        call.done(getattr(msg, "usage", None), model=getattr(msg, "model", None))
         text = _claude_message_text(msg)
         stop = getattr(msg, "stop_reason", None)
         if stop and stop not in ("end_turn", "stop_sequence"):
@@ -246,7 +249,10 @@ async def _call_llm(
         return text, usage
     except Exception as e:
         logger.error("[QA] LLM 调用失败 model=%s: %s", model, e)
+        call.fail()
         raise
+    finally:
+        call.fail("cancelled")  # 只有被取消时才会走到这里还没记录
 
 
 # ---------------------------------------------------------------------------
@@ -421,7 +427,8 @@ async def _run_firewall(question: str) -> dict | None:
     if _match_firewall_fn is None:
         return None
     try:
-        return await _match_firewall_fn(question, _call_llm)
+        with usage_context.step("firewall"):
+            return await _match_firewall_fn(question, _call_llm)
     except Exception as e:
         logger.warning("[QA] Firewall 执行失败: %s", e)
         return None
@@ -444,13 +451,14 @@ async def _detect_targeted(question: str) -> dict | None:
     prompt = TARGETED_DETECTION.format(question=question)
 
     try:
-        raw, _ = await _call_llm(
-            prompt,
-            STEP3_MODEL,  # Haiku
-            temperature=0,
-            max_tokens=256,
-            system="你是一位书目专家，只输出 JSON，不输出其他任何内容。",
-        )
+        with usage_context.step("detect_targeted"):
+            raw, _ = await _call_llm(
+                prompt,
+                STEP3_MODEL,  # Haiku
+                temperature=0,
+                max_tokens=256,
+                system="你是一位书目专家，只输出 JSON，不输出其他任何内容。",
+            )
     except Exception as e:
         logger.warning("[QA] 定向预判失败，降级为完整流水线: %s", e)
         return None
@@ -595,12 +603,13 @@ async def _step1(question: str, neo4j_client, history: list[dict] | None = None)
     )
 
     try:
-        raw, usage = await _call_llm(
-            prompt, STEP1_MODEL,
-            temperature=0,
-            max_tokens=512,
-            system="你是一位深研圣经与职事文献的神学助手。请严格按要求的格式输出 JSON，不输出其他内容。",
-        )
+        with usage_context.step("step1"):
+            raw, usage = await _call_llm(
+                prompt, STEP1_MODEL,
+                temperature=0,
+                max_tokens=512,
+                system="你是一位深研圣经与职事文献的神学助手。请严格按要求的格式输出 JSON，不输出其他内容。",
+            )
         cost = _calc_cost(STEP1_MODEL, usage)
     except Exception as e:
         logger.warning("[QA] Step1 LLM 失败，降级为空概念: %s", e)
@@ -1021,7 +1030,8 @@ async def _step3(rewritten_query: str, passages: list[dict]) -> tuple[bool, floa
     )
 
     try:
-        raw, usage = await _call_llm(prompt, STEP3_MODEL, temperature=0, max_tokens=512)
+        with usage_context.step("step3"):
+            raw, usage = await _call_llm(prompt, STEP3_MODEL, temperature=0, max_tokens=512)
         cost = _calc_cost(STEP3_MODEL, usage)
     except Exception as e:
         logger.warning("[QA] Step3 LLM 失败，默认 relevant=True: %s", e)
@@ -1259,13 +1269,14 @@ async def _step4(
     global _last_step4_prompt
     _last_step4_prompt = prompt
 
-    raw, usage = await _call_llm(
-        prompt, STEP4_MODEL,
-        temperature=0.3,
-        max_tokens=STEP4_MAX_TOKENS,
-        extra_kwargs=_step4_extra_kwargs(),
-        system="你是一位职事信息问答助手，严格基于所提供的段落作答。回答要有清晰的主线，用原文支撑论述，不编造，不拼凑。",
-    )
+    with usage_context.step("answer"):
+        raw, usage = await _call_llm(
+            prompt, STEP4_MODEL,
+            temperature=0.3,
+            max_tokens=STEP4_MAX_TOKENS,
+            extra_kwargs=_step4_extra_kwargs(),
+            system="你是一位职事信息问答助手，严格基于所提供的段落作答。回答要有清晰的主线，用原文支撑论述，不编造，不拼凑。",
+        )
     cost = _calc_cost(STEP4_MODEL, usage)
     sources = _extract_step4_sources(raw)
     return raw.strip(), sources, cost
@@ -1353,6 +1364,7 @@ async def _run_pipeline_until_step4(
         cached = _read_cache(redis_client, cache_key)
         if cached:
             logger.info("[QA] 缓存命中 request_id=%s", request_id)
+            usage_context.mark_cache_hit()
             cached["cache_hit"] = True
             cached["request_id"] = request_id
             _write_monitor(redis_client, _oa_monitor_fields({
@@ -1387,7 +1399,8 @@ async def _run_pipeline_until_step4(
     else:
         targeted_task = None if skip_targeted else asyncio.create_task(_detect_targeted(question))
         try:
-            oa = await organic_advance.judge(question, oa_pre, _call_llm)
+            with usage_context.step("organic_advance"):
+                oa = await organic_advance.judge(question, oa_pre, _call_llm)
         except BaseException:
             await _cancel_task(targeted_task)
             raise
@@ -1510,7 +1523,8 @@ async def _run_pipeline_until_step4(
         # ---------------- v2.0：问题理解 → 多路检索 → 逐段把关（不够则放宽重试一次）----------------
         from back_qa.qa import pipeline_v2 as v2
 
-        und_task = asyncio.create_task(v2.understand(question, neo4j_client, history=history))
+        with usage_context.step("understand"):
+            und_task = asyncio.create_task(v2.understand(question, neo4j_client, history=history))
         firewall_task = asyncio.create_task(_run_firewall(question))
 
         t0 = time.monotonic()
@@ -1547,7 +1561,8 @@ async def _run_pipeline_until_step4(
         v2_info["candidates"] = len(candidates)
 
         t0 = time.monotonic()
-        jr = await v2.judge(und, candidates)
+        with usage_context.step("passage_judge"):
+            jr = await v2.judge(und, candidates)
         step3_cost = float(jr.get("cost_usd", 0) or 0)
         kept = list(jr["keep"])
         verdict = jr["verdict"]
@@ -1572,7 +1587,8 @@ async def _run_pipeline_until_step4(
             if gap:
                 und_gap = dict(und)
                 und_gap["key_points"] = gap_points
-                jg = await v2.judge(und_gap, gap)
+                with usage_context.step("passage_judge"):
+                    jg = await v2.judge(und_gap, gap)
                 step3_cost += float(jg.get("cost_usd", 0) or 0)
                 kept += jg["keep"]
                 v2_info["gap"].update({"keep_idx": jg.get("keep_idx", []), "verdict": jg["verdict"],
@@ -1595,7 +1611,8 @@ async def _run_pipeline_until_step4(
             v2_info["retry_routes"] = more_stats
             v2_info["retry_candidates"] = len(more)
             if more:
-                jr2 = await v2.judge(und, more)
+                with usage_context.step("passage_judge"):
+                    jr2 = await v2.judge(und, more)
                 step3_cost += float(jr2.get("cost_usd", 0) or 0)
                 kept += jr2["keep"]
                 v2_info["retry_judge"] = {
@@ -1765,20 +1782,27 @@ async def _iter_step4_stream_tokens(prompt: str, extra_kwargs: dict | None = Non
         messages=[{"role": "user", "content": prompt}],
     )
     kwargs.update(extra_kwargs if extra_kwargs is not None else _step4_extra_kwargs())
+    stream = None
+    call = usage_context.begin_call("claude", STEP4_MODEL, "answer")
     try:
         async with client.messages.stream(**kwargs) as stream:
             async for text in stream.text_stream:
                 if text:
+                    call.add_output(text)
                     yield ("token", text)
             try:
                 fm = await stream.get_final_message()
                 usage = getattr(fm, "usage", None)
+                call.done(usage, model=getattr(fm, "model", None))
             except Exception:
                 usage = None
             yield ("usage", usage)
     except Exception as e:
         logger.error("[QA] Step4 stream 失败: %s", e)
+        call.interrupted(stream)
         yield ("error", str(e))
+    finally:
+        call.interrupted(stream)  # 用户中途断开；正常结束时已记录，不起作用
 
 
 STEP4_SYSTEM = "你是一位职事信息问答助手，严格基于所提供的段落作答。回答要有清晰的主线，用原文支撑论述，不编造，不拼凑。"
@@ -1808,10 +1832,11 @@ async def _v2_prepare_write(ctx: dict) -> dict:
     plan, plan_cost, plan_ms = None, 0.0, 0
     if answer_v2.PLAN_ON and passages:
         t0 = time.monotonic()
-        plan, plan_cost, _raw = await answer_v2.make_plan(
-            ctx["question"], gen.get("intent", ""), gen.get("shape", ""), gen.get("coverage_note", ""),
-            passages, history_context=ctx.get("history_context", ""),
-        )
+        with usage_context.step("plan"):
+            plan, plan_cost, _raw = await answer_v2.make_plan(
+                ctx["question"], gen.get("intent", ""), gen.get("shape", ""), gen.get("coverage_note", ""),
+                passages, history_context=ctx.get("history_context", ""),
+            )
         plan_ms = int((time.monotonic() - t0) * 1000)
     prompt = answer_v2.build_write_prompt(
         ctx["question"], gen.get("intent", ""), gen.get("coverage_note", ""), passages, plan,
@@ -1985,10 +2010,11 @@ async def _run_pipeline_rest(
 
             prep = await _v2_prepare_write(ctx)
             _last_step4_prompt = prep["prompt"]
-            raw, usage = await _call_llm(
-                prep["prompt"], STEP4_MODEL, max_tokens=STEP4_MAX_TOKENS,
-                extra_kwargs=prep["kwargs"], system=STEP4_SYSTEM,
-            )
+            with usage_context.step("answer"):
+                raw, usage = await _call_llm(
+                    prep["prompt"], STEP4_MODEL, max_tokens=STEP4_MAX_TOKENS,
+                    extra_kwargs=prep["kwargs"], system=STEP4_SYSTEM,
+                )
             answer, sources, cstats = answer_v2.rewrite_full(raw, passages)
             ctx["v2"]["citations"] = cstats
             step4_cost = _calc_cost(STEP4_MODEL, usage) + float(prep["plan_cost"])
@@ -2059,11 +2085,14 @@ async def translate_answer(
     target_lang: str,
     question: str = "",
     cache_key: str = "",
+    before_paid: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """按需翻译已生成的简体答案（供 /api/qa/translate 兜底接口使用）。
 
     - zh_tw：OpenCC + 术语表；命中 `{cache_key}:zh_tw` 则直返
     - en：正文 Gemini 翻译；书目从 Redis zh 缓存 passages 匹配 source_en；命中 `{cache_key}:en` 则直返
+
+    before_paid：真正要调用 Gemini 前执行一次（问答站用来检查并扣次数，超限时抛异常）；繁体、缓存命中不会执行。
 
     返回 {"answer": str, "sources": list[str]}。任何环节失败抛异常由路由层转 500。
     """
@@ -2112,6 +2141,7 @@ async def translate_answer(
         cached_en = _read_cache(redis_client, en_cache_key)
         if cached_en:
             logger.info("[QA] /translate en 缓存命中")
+            usage_context.mark_cache_hit()
             return cached_en
 
     body = text or ""
@@ -2134,6 +2164,8 @@ async def translate_answer(
 
     translated_body = ""
     if body_masked.strip():
+        if before_paid is not None:
+            before_paid()
         try:
             translated_body = await asyncio.to_thread(_gemini_translate, body_masked)
         except Exception as e:

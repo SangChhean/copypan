@@ -11,6 +11,8 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
+from back_shared import usage_context
+
 _client: AsyncOpenAI | None = None
 logger = logging.getLogger("qa")
 
@@ -88,11 +90,16 @@ async def correct_transcript(text: str, model: str = "claude-haiku-4-5-20251001"
 
         api_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_API_KEY")
         client = AsyncAnthropic(api_key=api_key)
-        response = await client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=500,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        call = usage_context.begin_call("claude", "claude-haiku-4-5-20251001", "asr_correct")
+        try:
+            response = await client.messages.create(
+                model="claude-haiku-4-5-20251001",
+                max_tokens=500,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            call.done(getattr(response, "usage", None), model=getattr(response, "model", None))
+        finally:
+            call.fail()  # 已 done 时不起作用
         corrected = (response.content[0].text or "").strip()
         logging.info(f"[ASR] Haiku 校对完成：{corrected[:50]}...")
         return corrected if corrected else text
@@ -108,12 +115,18 @@ async def transcribe(audio_bytes: bytes, filename: str) -> str:
     file_obj = io.BytesIO(audio_bytes)
     file_obj.name = filename or "audio.webm"
 
-    response = await client.audio.transcriptions.create(
-        model="gpt-4o-transcribe",
-        file=file_obj,
-        language="zh",
-        prompt=prompt,
-    )
+    # 用量在检查结果之前记录：疑似提示词被丢弃的，服务商照样收费
+    call = usage_context.begin_call("openai", "gpt-4o-transcribe", "asr_transcribe")
+    try:
+        response = await client.audio.transcriptions.create(
+            model="gpt-4o-transcribe",
+            file=file_obj,
+            language="zh",
+            prompt=prompt,
+        )
+        call.done(getattr(response, "usage", None))
+    finally:
+        call.fail()  # 已 done 时不起作用
 
     result = response.text.strip() if hasattr(response, "text") else str(response).strip()
 

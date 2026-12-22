@@ -45,7 +45,7 @@
                 </div>
                 <div class="admin-stat-card">
                   <div class="admin-stat-value">${{ stats.total_cost_usd }}</div>
-                  <div class="admin-stat-label">累计费用</div>
+                  <div class="admin-stat-label">累计费用（旧，不完整）</div>
                 </div>
                 <div class="admin-stat-card">
                   <div class="admin-stat-value">{{ stats.avg_elapsed_ms }}ms</div>
@@ -106,6 +106,10 @@
                 </div>
                 <div v-else-if="feedbackStats" class="admin-feedback-empty">暂无反馈数据</div>
               </div>
+            </a-tab-pane>
+
+            <a-tab-pane key="cost" tab="费用">
+              <CostPanel :token="adminToken" />
             </a-tab-pane>
 
             <a-tab-pane key="cache" tab="缓存">
@@ -185,21 +189,24 @@
                   <thead>
                     <tr>
                       <th>用户名</th>
+                      <th>今日提问（已用/上限）</th>
                       <th>创建时间</th>
                       <th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-if="usersLoading">
-                      <td colspan="3" class="admin-table-empty">加载中...</td>
+                      <td colspan="4" class="admin-table-empty">加载中...</td>
                     </tr>
                     <tr v-else-if="!users.length">
-                      <td colspan="3" class="admin-table-empty">暂无用户</td>
+                      <td colspan="4" class="admin-table-empty">暂无用户</td>
                     </tr>
                     <tr v-else v-for="row in users" :key="row.id">
                       <td>{{ row.username }}</td>
+                      <td>{{ row.qa_used ?? 0 }} / {{ limitText(row.qa_limit) }}</td>
                       <td>{{ row.created_at || '-' }}</td>
-                      <td>
+                      <td class="admin-user-actions">
+                        <a-button size="small" @click="openLimitModal(row.username)">设置限额</a-button>
                         <a-popconfirm
                           title="确认删除该用户？"
                           ok-text="确认"
@@ -221,12 +228,44 @@
 
       </div>
     </main>
+
+    <a-modal
+      v-model:open="limitModalOpen"
+      :title="`${limitModalUser} 的每日限额`"
+      ok-text="保存"
+      cancel-text="取消"
+      :confirm-loading="limitSaving"
+      :ok-button-props="{ disabled: limitLoading || !limitValid }"
+      @ok="saveLimits"
+    >
+      <div v-if="limitLoading" class="admin-limit-loading">加载中...</div>
+      <div v-else class="admin-limit-form">
+        <div class="admin-limit-note">-1 = 不限次数，0 = 禁用。每天柬埔寨时间 07:00（UTC 0 点）重新计算。</div>
+        <div v-for="item in limitFields" :key="item.key" class="admin-limit-row">
+          <div>
+            <div class="admin-limit-label">{{ item.label }}</div>
+            <div class="admin-limit-note">
+              今日已用 {{ limitUsage[item.key]?.used ?? 0 }} / {{ limitText(limitUsage[item.key]?.limit) }}
+            </div>
+          </div>
+          <a-input-number
+            v-model:value="limitValues[item.key]"
+            :min="-1"
+            :max="1000000"
+            :precision="0"
+            class="admin-limit-input"
+          />
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import axios from 'axios'
+import { message } from 'ant-design-vue'
+import CostPanel from '@/components/CostPanel.vue'
 import DebugPanel from '@/components/DebugPanel.vue'
 
 const adminToken = ref('')
@@ -327,6 +366,63 @@ async function deleteUser(username) {
     tokenError.value = `删除用户失败（${status || '网络错误'}）`
   } finally {
     deletingUser.value = ''
+  }
+}
+
+const limitFields = [
+  { key: 'qa', label: '提问' },
+  { key: 'tts', label: '朗读' },
+  { key: 'asr', label: '语音输入' },
+  { key: 'translate_en', label: '英文翻译' },
+]
+const limitModalOpen = ref(false)
+const limitModalUser = ref('')
+const limitLoading = ref(false)
+const limitSaving = ref(false)
+const limitValues = ref({})
+const limitUsage = ref({})
+const limitValid = computed(() => limitFields.every((f) => Number.isInteger(limitValues.value[f.key])))
+
+function limitText(limit) {
+  if (limit === -1) return '不限'
+  if (limit === 0) return '禁用'
+  return limit ?? '-'
+}
+
+function limitsUrl(username) {
+  return `/api/qa/auth/users/${encodeURIComponent(username)}/limits`
+}
+
+async function openLimitModal(username) {
+  limitModalUser.value = username
+  limitValues.value = {}
+  limitUsage.value = {}
+  limitModalOpen.value = true
+  limitLoading.value = true
+  try {
+    const res = await axios.get(limitsUrl(username), { headers: _adminHeaders() })
+    if (limitModalUser.value !== username) return
+    limitUsage.value = res.data.usage
+    limitValues.value = Object.fromEntries(limitFields.map((f) => [f.key, res.data.usage[f.key].limit]))
+  } catch (e) {
+    message.error(`加载限额失败（${e.response?.status || '网络错误'}）`)
+    limitModalOpen.value = false
+  } finally {
+    limitLoading.value = false
+  }
+}
+
+async function saveLimits() {
+  limitSaving.value = true
+  try {
+    await axios.post(limitsUrl(limitModalUser.value), limitValues.value, { headers: _adminHeaders() })
+    message.success('限额已保存')
+    limitModalOpen.value = false
+    await loadUsers()
+  } catch (e) {
+    message.error(`保存失败，四项都没有改动（${e.response?.status || '网络错误'}）`)
+  } finally {
+    limitSaving.value = false
   }
 }
 
@@ -626,6 +722,35 @@ function truncateText(text, maxLen) {
     font-weight: 600;
   }
 }
+.admin-user-actions {
+  white-space: nowrap;
+  .ant-btn + .ant-btn { margin-left: 8px; }
+}
+.admin-limit-loading {
+  padding: 24px;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+.admin-limit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.admin-limit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-limit-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+.admin-limit-note {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.admin-limit-input { width: 120px; }
 .admin-table-empty {
   text-align: center !important;
   color: var(--color-text-secondary) !important;

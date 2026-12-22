@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+from back_shared import usage_context
 from back_qa.qa.dependencies import get_es_client, get_neo4j_client
 from back_qa.qa.prompts import BIBLE_STEP4_ANSWER_GENERATION
 from back_qa.qa.qa_service import (
@@ -245,13 +246,14 @@ async def _bible_query_rewrite(verse: dict, question: str) -> str:
         "若问题无指代词，原样输出问题。"
     )
     try:
-        raw, _usage = await _call_llm(
-            prompt,
-            STEP3_MODEL_REWRITE,
-            temperature=0,
-            max_tokens=256,
-            system="你是一位精确的助手，只按要求输出改写后的问题。",
-        )
+        with usage_context.step("bible_rewrite"):
+            raw, _usage = await _call_llm(
+                prompt,
+                STEP3_MODEL_REWRITE,
+                temperature=0,
+                max_tokens=256,
+                system="你是一位精确的助手，只按要求输出改写后的问题。",
+            )
         out = (raw or "").strip()
         return out if out else fallback
     except Exception:
@@ -321,21 +323,28 @@ async def run_bible_pipeline(
 
     full_text_parts: list[str] = []
     usage = None
+    stream = None
+    call = usage_context.begin_call("claude", STEP4_MODEL, "bible_answer")
     try:
         async with client.messages.stream(**kwargs) as stream:
             async for text in stream.text_stream:
                 if text:
+                    call.add_output(text)
                     full_text_parts.append(text)
                     yield {"event": "token", "data": text}
             try:
                 fm = await stream.get_final_message()
                 usage = getattr(fm, "usage", None)
+                call.done(usage, model=getattr(fm, "model", None))
             except Exception:
                 usage = None
     except Exception as e:
         logger.error("[Bible] Step4 stream 失败: %s", e)
+        call.interrupted(stream)
         yield {"event": "error", "data": str(e)}
         return
+    finally:
+        call.interrupted(stream)  # 用户中途断开；正常结束时已记录，不起作用
 
     full_text = "".join(full_text_parts)
     sources = _extract_step4_sources(full_text)

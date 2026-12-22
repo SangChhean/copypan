@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from back_shared import usage_context
+
 logger = logging.getLogger("qa")
 
 # 术语表：仓库根目录 shared/zh_tw_terms.json（与 back_mic 共用）
@@ -264,13 +266,20 @@ def _call_gemini(model: str, text: str) -> str:
     client = _get_gemini_client()
     from google.genai import types
 
-    response = client.models.generate_content(
-        model=model,
-        contents=text,
-        config=types.GenerateContentConfig(
-            system_instruction=_GEMINI_TRANSLATION_SYSTEM,
-        ),
-    )
+    call = usage_context.begin_call("gemini", model, "translate")
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=text,
+            config=types.GenerateContentConfig(
+                system_instruction=_GEMINI_TRANSLATION_SYSTEM,
+            ),
+        )
+        # model_version：请求 3.5 可能被转到新版本，按实际版本计价
+        call.done(getattr(response, "usage_metadata", None),
+                  model=getattr(response, "model_version", None))
+    finally:
+        call.fail()  # 已 done 时不起作用
     out = (getattr(response, "text", "") or "").strip()
     if not out:
         raise RuntimeError("Gemini 返回空响应")

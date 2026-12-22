@@ -46,6 +46,13 @@ MAX_ARTICLES = 3
 MAX_RELATED = 7
 JUDGE_TIMEOUT_S = float(os.environ.get("QA_ORGANIC_JUDGE_TIMEOUT", "8"))
 JUDGE_MAX_TOKENS = 400
+# 这个判断打开思考（最省档位）：固定测试集各跑两遍，打开 75/75、75/75，关闭 73/75、74/75；
+# 平均约慢 0.6 秒。设为 0 可关闭。其他用 Haiku 的步骤不受影响
+JUDGE_THINKING = os.environ.get("QA_ORGANIC_JUDGE_THINKING", "1") != "0"
+JUDGE_THINKING_MAX_TOKENS = 4000  # 含思考；按实际用量计费
+JUDGE_THINKING_KWARGS = {"extra_body": {
+    "thinking": {"type": "adaptive"}, "output_config": {"effort": "low"},
+}}
 TRUNCATED_NOTE = "（本次最多输出 3 篇，其余词条请分开提问。）"
 
 # 先显示简要、可展开完整内容：正文里插入两个看不见的标记（前端据此折叠；英文字符，转繁体不变）
@@ -72,6 +79,28 @@ FOLLOWER_TERMS: list[str] = ["启示", "真理"]
 
 # Haiku 摘中文证据时偶尔会在开头多加的虚词；比对前去掉（只去这几个，不放宽其他字）
 EVIDENCE_LEADING: list[str] = ["关于", "对于", "在", "对"]
+
+# 证据里 Haiku 会互换的问法；只在「允许漏字」的比对里统一成同一个词
+_HOW_RE = re.compile("怎样|怎么|如何")
+MIN_REST_RELAXED = 2  # 靠「允许漏字」通过的证据，去掉触发词和中性词后至少剩几个字
+
+# 「〈书卷〉的结晶意义」问的是那一卷书，不是「圣经的结晶意义」这项真理
+BOOK_CONTENT_TERM = "结晶意义"
+_BOOKS = (
+    "创世记 出埃及记 利未记 民数记 申命记 约书亚记 士师记 路得记 撒母耳记上 撒母耳记下 撒母耳记 列王纪上 列王纪下 列王纪 "
+    "历代志上 历代志下 历代志 以斯拉记 尼希米记 以斯帖记 约伯记 诗篇 箴言 传道书 雅歌 以赛亚书 耶利米书 耶利米哀歌 "
+    "以西结书 但以理书 何西阿书 约珥书 阿摩司书 俄巴底亚书 约拿书 弥迦书 那鸿书 哈巴谷书 西番雅书 哈该书 撒迦利亚书 玛拉基书 "
+    "马太福音 马可福音 路加福音 约翰福音 使徒行传 罗马书 哥林多前书 哥林多后书 哥林多书 加拉太书 以弗所书 腓立比书 歌罗西书 "
+    "帖撒罗尼迦前书 帖撒罗尼迦后书 帖撒罗尼迦书 提摩太前书 提摩太后书 提摩太书 提多书 腓利门书 希伯来书 雅各书 "
+    "彼得前书 彼得后书 彼得书 约翰一书 约翰二书 约翰三书 约翰壹书 约翰贰书 约翰叁书 约翰书信 犹大书 启示录"
+).split()
+# 两个字以上的简称
+_BOOK_ABBRS = (
+    "撒上 撒下 王上 王下 代上 代下 林前 林后 帖前 帖后 提前 提后 彼前 彼后 约壹 约贰 约叁 约一 约二 约三 哀歌 行传"
+).split()
+# 单字简称容易是别的词的一部分，前面须是句首、标点或下列虚词
+_BOOK_CHARS = "创出利民申书士得拉尼斯伯诗箴传歌赛耶哀结但何珥摩俄拿弥鸿哈番该亚玛太可路约徒罗加弗腓西多门来雅犹启"
+_BOOK_CHAR_BEFORE = "，。？！；：、,.?!;:在对和与及从到论讲于"
 
 # 证据核查（check_evidence）用的名单，可随时补充；比对前统一写法，先去长词再去短词。
 # 证据去掉触发词、以下两份名单、年份和标点之后没有剩余 → 这句话没有在问进展。
@@ -255,6 +284,26 @@ _TERM_EXCLUDE_NORM: dict[str, list[str]] = {
 }
 
 
+_BOOK_NAMES_NORM: list[str] = sorted(
+    {_normalize(n) for n in [*_BOOKS, *_BOOK_ABBRS]}
+    # 去掉末尾的「福音、书、记」也是常用说法：约翰、以弗所、创世
+    | {re.sub("(?:福音|书|记)$", "", _normalize(n)) for n in _BOOKS},
+    key=len, reverse=True,
+)
+_BOOK_CONTENT_NORM = _normalize(BOOK_CONTENT_TERM)
+
+
+def _book_before(text: str, pos: int) -> int:
+    """text[:pos] 以圣经书卷名（或简称）结尾时返回它的长度，否则 0。"""
+    head = text[:pos]
+    for name in _BOOK_NAMES_NORM:
+        if head.endswith(name):
+            return len(name)
+    if head and head[-1] in _BOOK_CHARS and (len(head) == 1 or head[-2] in _BOOK_CHAR_BEFORE):
+        return 1
+    return 0
+
+
 def _in_excluded_word(text: str, pos: int, term: str) -> bool:
     """text[pos:pos+len(term)] 这一处词条是否整个落在 TERM_EXCLUDE[term] 的某个排除词之内。"""
     end = pos + len(term)
@@ -333,9 +382,12 @@ def prefilter(question: str) -> dict | None:
         for pos, name in found:
             end = pos + len(name)
             if not any(covered[pos:end]):
-                for i in range(pos, end):
+                # 「以弗所书的结晶意义」不算命中；书卷名也占位，免得其中的「福音」「启示」被当成词条
+                book = _book_before(q_norm, pos) if name == _BOOK_CONTENT_NORM else 0
+                for i in range(pos - book, end):
                     covered[i] = True
-                hits.append((pos, name))
+                if not book:
+                    hits.append((pos, name))
 
     if not hits:
         return None
@@ -397,10 +449,52 @@ def check_subject(subject: Any) -> str:
     return f"发展的主体不是「{PROGRESSION_SUBJECT}」：{subject!r}"
 
 
+def _contains_loosely(text: str, part: str) -> bool:
+    """part 的每个字是否都按顺序出现在 text 里（可漏字；「怎样、怎么、如何」视为相同；不看标点）。都须已统一写法。"""
+    chars = iter(_HOW_RE.sub("如何", text))
+    return all(c in chars for c in _PUNCT_SPACE_RE.sub("", _HOW_RE.sub("如何", part)))
+
+
+# 「这项真理」「这个启示」是指代前面的主题，其中的「真理」「启示」不算词条
+_POINTER_RE = re.compile("[这那该此][一项个些种方面]*(?:" + "|".join(FOLLOWER_TERMS) + ")")
+_SENTENCE_RE = re.compile(r"[。？！；?!;\r\n]+")
+
+
+def _drop_remaining_titles(titles: list[str], question: str, evidence: str, remaining: str,
+                           groups: list[dict]) -> list[str]:
+    """
+    混合题：某个词条只出现在证据所在句以外、且出现在 remaining 里 → 它属于其他问题，去掉为它选的篇。
+    找不到证据在哪一句，或那一句里没有任何词条（用「它、这项真理」等指代）时，原样返回。
+    """
+    sentences = [s for s in (_normalize(p) for p in _SENTENCE_RE.split(question)) if s]
+    ev = _PUNCT_SPACE_RE.sub("", _normalize(evidence))
+    asked = [s for s in sentences if ev in _PUNCT_SPACE_RE.sub("", s)] \
+        or [s for s in sentences if _contains_loosely(s, ev)]
+    if not ev or not asked:
+        return titles
+    named = [_POINTER_RE.sub(" ", s) for s in asked]
+    if not any(_normalize(g["term"]) in s for g in groups for s in named):
+        return titles
+    rem = _normalize(remaining)
+    dropped, kept = [], []
+    for g in groups:
+        term = _normalize(g["term"])
+        (dropped if term in rem and not any(term in s for s in asked) else kept).append(g)
+    drop_default = {t for g in dropped for t in g["default"]}
+    drop_related = {t for g in dropped for t in g["related"]}
+    keep_default = {t for g in kept for t in g["default"]}
+    keep_any = keep_default | {t for g in kept for t in g["related"]}
+    # 同一篇可能同时在两组里：是要去掉那组的默认篇就去掉，除非也是保留组的默认篇
+    return [
+        t for t in titles
+        if not (t in drop_default and t not in keep_default) and not (t in drop_related and t not in keep_any)
+    ]
+
+
 def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     """
     核查 Haiku 摘出的「问进展」原话。有效 → ""；无效 → 原因。
-    - 必须是非空字符串，且出现在用户问题里（中文按统一写法做子串比对；
+    - 必须是非空字符串，且出现在用户问题里（中文按统一写法做子串比对，不通过时再按顺序逐字比对、允许漏字；
       英文看每个词是否都在问题里，不要求连续——Haiku 摘英文时偶尔会颠倒词序）；
     - 不可含 EVIDENCE_BLOCK / EVIDENCE_BLOCK_EN 的词（问历史、生平、近况）；
     - 中文：去掉触发词、NON_PROGRESSION、NEUTRAL、年份和标点后必须还有剩余文字；
@@ -427,10 +521,14 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     if not _PUNCT_SPACE_RE.sub("", ev):
         return "没有证据"
     q_norm = _normalize(question)
+    relaxed = False
     if ev not in q_norm:
         lead = next((w for w in EVIDENCE_LEADING if ev.startswith(w)), "")
-        ev = ev[len(lead):]
-        if not lead or not ev or ev not in q_norm:
+        if lead and ev[len(lead):] and ev[len(lead):] in q_norm:
+            ev = ev[len(lead):]
+        elif _contains_loosely(q_norm, ev):
+            relaxed = True
+        else:
             return "证据不在问题里"
 
     for word in EVIDENCE_BLOCK:
@@ -442,7 +540,7 @@ def check_evidence(question: str, evidence: Any, lang: str = "zh") -> str:
     for word in _EVIDENCE_STRIP:
         rest = rest.replace(word, " ")
     rest = _YEAR_RE.sub(" ", rest)
-    if not _PUNCT_SPACE_RE.sub("", rest):
+    if len(_PUNCT_SPACE_RE.sub("", rest)) < (MIN_REST_RELAXED if relaxed else 1):
         return "证据没有问进展的意思"
     return ""
 
@@ -467,7 +565,8 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
             question=_unify_quotes(question),
         )
         raw, usage = await asyncio.wait_for(
-            call_llm(prompt, STEP3_MODEL, 0, JUDGE_MAX_TOKENS),
+            call_llm(prompt, STEP3_MODEL, 0, JUDGE_THINKING_MAX_TOKENS, extra_kwargs=JUDGE_THINKING_KWARGS)
+            if JUDGE_THINKING else call_llm(prompt, STEP3_MODEL, 0, JUDGE_MAX_TOKENS),
             timeout=JUDGE_TIMEOUT_S,
         )
 
@@ -500,14 +599,25 @@ async def judge(question: str, pre: dict, call_llm: CallLLM) -> dict | None:
             t = str(t).strip()
             if t in allowed and t not in titles:
                 titles.append(t)
+        groups = (pre or {}).get("groups") or []
+        if raw_titles and not titles and len(groups) == 1:
+            titles = list(groups[0]["default"])
+            logger.info("[QA] 进展判断 选的篇不在候选里：%r，改用默认篇 %s", raw_titles, titles)
         if not titles:
             return None
 
-        truncated = len(titles) > MAX_ARTICLES
-        titles = titles[:MAX_ARTICLES]
-
         remaining = parsed.get("remaining_question") or ""
         remaining = str(remaining).strip() if isinstance(remaining, str) else ""
+        if remaining and groups:
+            chosen = titles
+            titles = _drop_remaining_titles(chosen, question, evidence, remaining, groups)
+            if titles != chosen:
+                logger.info("[QA] 进展判断 混合题去掉其他问题的篇：%s → %s", chosen, titles)
+            if not titles:
+                return None
+
+        truncated = len(titles) > MAX_ARTICLES
+        titles = titles[:MAX_ARTICLES]
 
         logger.info(
             "[QA] 进展判断命中 titles=%s evidence=%s truncated=%s remaining=%s",
