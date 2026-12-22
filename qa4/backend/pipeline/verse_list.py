@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import re
 from dataclasses import dataclass, field
@@ -417,7 +419,7 @@ async def run(ctx: RequestContext, deps: Any) -> None:
     cands: dict[tuple, Cand] = {}
     counts: dict[str, Any] = {}
     try:
-        counts["bible"] = scan_bible(deps.bible, terms, cands)
+        counts["bible"] = await asyncio.to_thread(scan_bible, deps.bible, terms, cands)
     except Exception as e:
         counts["bible_error"] = type(e).__name__
     try:
@@ -429,11 +431,11 @@ async def run(ctx: RequestContext, deps: Any) -> None:
             )
         )
         counts["ministry_passages"] = len(res.passages)
-        counts["ministry_sentences"] = scan_ministry(res.passages, terms, deps.bible, cands)
+        counts["ministry_sentences"] = await asyncio.to_thread(scan_ministry, res.passages, terms, deps.bible, cands)
     except Exception as e:
         counts["ministry_error"] = type(e).__name__
     try:
-        counts["graph"] = scan_graph(getattr(deps, "reverse", None), terms, deps.bible, cands)
+        counts["graph"] = await asyncio.to_thread(scan_graph, getattr(deps, "reverse", None), terms, deps.bible, cands)
     except Exception as e:
         counts["graph_error"] = type(e).__name__
     ranked = rank(cands)

@@ -112,6 +112,33 @@ def create_app(
         except Exception:
             logger.exception("话题注解 map_note_json 预建调度失败")
 
+    @app.on_event("startup")
+    async def _warmup_and_loop_watch() -> None:
+        """启动后在后台线程预热首次加载的数据，避免第一个问题卡住同时进行的其他请求；
+        本机调试（QA4_DEBUG_TRACE=1）时打开事件循环卡顿报警，超过 0.2 秒的同步步骤会写进后端日志。"""
+        import asyncio
+        import os
+
+        if (os.environ.get("QA4_DEBUG_TRACE") or "").strip() == "1":
+            try:
+                loop = asyncio.get_running_loop()
+                loop.set_debug(True)
+                loop.slow_callback_duration = 0.2
+                logging.getLogger("asyncio").setLevel(logging.WARNING)
+            except Exception:
+                pass
+        if (os.environ.get("QA4_WARMUP") or "1").strip() != "1" or "pytest" in sys.modules:
+            return
+        deps = getattr(app.state, "pipeline_deps", None)
+        if deps is None:
+            return
+        try:
+            from pipeline.warmup import warmup
+
+            asyncio.get_running_loop().run_in_executor(None, warmup, deps)
+        except Exception:
+            logger.exception("预热调度失败")
+
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
         rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex

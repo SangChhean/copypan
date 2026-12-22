@@ -61,6 +61,7 @@ class RequestContext:
     retrieval_cov: dict[str, Any] = field(default_factory=dict)
     history_for_rewrite: list[dict[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    mode: str = "rules"  # rules：规则识别（无 MCP）；mcp：大模型经 MCP 调工具
     t0: float = field(default_factory=time.perf_counter)
 
     def __post_init__(self) -> None:

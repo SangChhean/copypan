@@ -1,0 +1,19 @@
+﻿id,功能,写法,问题,模式,费时秒,费用美元,题型,识别,路径,定位,提示/回答开头
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,3.18,0.015,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2020, ""feast_month"": ""04""}",
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,1.55,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2020, ""feast_month"": ""04""}",
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,1.68,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2020, ""feast_month"": ""04""}",
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.43,0.0029,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok","{""message_number"": 6, ""feast_year"": 1998, ""feast_month"": ""07""}",
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.64,0.0029,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok","{""message_number"": 6, ""feast_year"": 1998, ""feast_month"": ""07""}",
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.43,0.0029,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok","{""message_number"": 6, ""feast_year"": 1998, ""feast_month"": ""07""}",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,1.68,0.0034,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok","{""message_number"": 2, ""feast_year"": 2024, ""feast_month"": ""05""}",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,1.7,0.0033,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok","{""message_number"": 2, ""feast_year"": 2024, ""feast_month"": ""05""}",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,1.84,0.0033,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok","{""message_number"": 2, ""feast_year"": 2024, ""feast_month"": ""05""}",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.42,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2025, ""feast_month"": ""04""}",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.65,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2025, ""feast_month"": ""04""}",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.44,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2025, ""feast_month"": ""04""}",
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.5,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→not_found",,2020年夏季训练共 12 篇，没有第 20 篇。
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.44,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→not_found",,2020年夏季训练共 12 篇，没有第 20 篇。
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.33,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→not_found",,2020年夏季训练共 12 篇，没有第 20 篇。
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.32,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",,大本诗歌没有第 2000 首。
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.57,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",,大本诗歌没有第 2000 首。
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.31,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",,大本诗歌没有第 2000 首。

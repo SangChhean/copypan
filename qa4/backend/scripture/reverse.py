@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -72,7 +74,7 @@ class ReverseFinder:
                 counts[source] += 1
 
         if self.graph is not None:
-            for raw in self.graph.supported_by(term) or []:
+            for raw in (await asyncio.to_thread(self.graph.supported_by, term)) or []:
                 add(self._parse(raw), "graph")
         if self.definitions is not None:
             line = reading_line_of(self.definitions.content_3a(term))

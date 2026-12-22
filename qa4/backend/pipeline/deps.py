@@ -362,5 +362,8 @@ class _LazyLiveLLM:
     async def complete_json(self, *a, **kw):
         return await self._get().complete_json(*a, **kw)
 
+    async def complete_tools(self, *a, **kw):
+        return await self._get().complete_tools(*a, **kw)
+
     def stream(self, *a, **kw):
         return self._get().stream(*a, **kw)

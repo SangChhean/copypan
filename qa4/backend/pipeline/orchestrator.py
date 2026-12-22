@@ -92,6 +92,8 @@ def _done_payload(ctx: RequestContext) -> dict[str, Any]:
         "plan_source": (ctx.plan.source if ctx.plan else None),
         "choose_candidates": list(ans.choose_candidates or []),
         "rule_hits": list(ctx.rule_hits or []),
+        "mode": ctx.mode,
+        "mcp": ((ctx.steps.get("step3") or {}).get("mcp") if ctx.mode == "mcp" else None),
     }
     try:
         from core.debug_trace import print_request_trace
@@ -148,8 +150,14 @@ async def run_pipeline(
     question: str,
     history: Optional[list[dict[str, Any]]] = None,
     request_id: Optional[str] = None,
+    mode: Optional[str] = None,
+    no_cache: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
-    """产出事件流。调用方已完成鉴权/限额/限流/注入过滤。"""
+    """产出事件流。调用方已完成鉴权/限额/限流/注入过滤。
+
+    mode：rules（规则识别，无 MCP）| mcp（大模型经 MCP 调工具）；缺省取 pipeline.json qa_mode。
+    no_cache：不读入口缓存（对比测试用，保证每次都真跑）。
+    """
     cfg = deps.cfg
     total_timeout = float(cfg.get("request_timeout_s", 180))
     step_to = cfg.get("step_timeouts_s") or {}
@@ -158,6 +166,8 @@ async def run_pipeline(
         question_orig=question,
         history=list(history or []),
     )
+    _mode = str(mode or cfg.get("qa_mode") or "rules").strip().lower()
+    ctx.mode = _mode if _mode in ("rules", "mcp") else "rules"
     t_deadline = time.perf_counter() + total_timeout
     _end_trace = lambda: None
     try:
@@ -176,7 +186,7 @@ async def run_pipeline(
     try:
         # ---- 1 入口缓存 ----
         yield step_event(1, "开始")
-        hit = step01_entry.cache_lookup(ctx, deps)
+        hit = None if no_cache else step01_entry.cache_lookup(ctx, deps)
         # 汇集/进展须发结构化事件；旧缓存一律忽略
         if hit:
             ignore = False
@@ -227,13 +237,26 @@ async def run_pipeline(
                     pass
             yield step_event(1, "完成", cache_hit=True)
             yield _done_payload(ctx)
-            step09_record.write_trace(ctx, deps)
+            await asyncio.to_thread(step09_record.write_trace, ctx, deps)
             yield step_event(9, "完成")
             return
         yield step_event(1, "完成", cache_hit=False)
 
         # ---- 规则短路：原问已命中规则则跳过 step2/step3 一切模型（含有历史时）----
-        rule_plan = step03_plan.try_rule_short_circuit(ctx, deps)
+        if ctx.mode == "mcp":
+            # MCP 模式：大模型经 MCP 调第一类工具；选一般问答 / 出错 → None，照常走 2/3 步
+            yield step_event(3, "开始")
+            try:
+                from pipeline import mcp_router
+
+                rule_plan = await timed(ctx, 3, mcp_router.route(ctx, deps), await _budget(3))
+            except Exception as e:
+                logger.warning("mcp route failed: %s", type(e).__name__)
+                ctx.degrade(f"mcp:{type(e).__name__}")
+                rule_plan = None
+        else:
+            # 规则查表为同步计算：放后台线程，不卡住同时进行的其他请求
+            rule_plan = await asyncio.to_thread(step03_plan.try_rule_short_circuit, ctx, deps)
         if rule_plan is not None:
             ctx.plan = rule_plan
             ctx.record(2, skipped=True, reason="rule_short_circuit")
@@ -263,7 +286,7 @@ async def run_pipeline(
                     ctx.cache_hit = True
                     ctx.answer = Answer.model_validate(hit2.get("answer") or hit2)
                     yield _done_payload(ctx)
-                    step09_record.write_trace(ctx, deps)
+                    await asyncio.to_thread(step09_record.write_trace, ctx, deps)
                     yield step_event(9, "完成")
                     return
             else:
@@ -314,7 +337,7 @@ async def run_pipeline(
             yield step_event(9, "开始")
             # 歌词早退一律不缓存
             ctx.record(9, cached=False, lyrics_early=True)
-            step09_record.write_trace(ctx, deps)
+            await asyncio.to_thread(step09_record.write_trace, ctx, deps)
             yield step_event(9, "完成")
             yield _done_payload(ctx)
             return
@@ -755,7 +778,7 @@ async def run_pipeline(
         }
         cached = step09_record.save_cache(ctx, deps, payload)
         ctx.record(9, cached=cached)
-        step09_record.write_trace(ctx, deps)
+        await asyncio.to_thread(step09_record.write_trace, ctx, deps)
         yield step_event(9, "完成")
         yield _done_payload(ctx)
 
@@ -763,7 +786,7 @@ async def run_pipeline(
         ctx.degrade("request_timeout")
         yield {"event": "error", "message": "请求超时"}
         ctx.answer = Answer(text="请求超时，未能完成回答。", degraded=True)
-        step09_record.write_trace(ctx, deps)
+        await asyncio.to_thread(step09_record.write_trace, ctx, deps)
         yield _done_payload(ctx)
     except Exception as e:
         logger.exception("pipeline failed request=%s", ctx.request_id[:8])
@@ -771,7 +794,7 @@ async def run_pipeline(
         yield {"event": "error", "message": f"流水线异常：{type(e).__name__}"}
         if not ctx.answer.text:
             ctx.answer = Answer(text="处理问题时出错。", degraded=True)
-        step09_record.write_trace(ctx, deps)
+        await asyncio.to_thread(step09_record.write_trace, ctx, deps)
         yield _done_payload(ctx)
     finally:
         try:
@@ -786,11 +809,15 @@ async def collect_ask(
     question: str,
     history: Optional[list[dict[str, Any]]] = None,
     request_id: Optional[str] = None,
+    mode: Optional[str] = None,
+    no_cache: bool = False,
 ) -> dict[str, Any]:
     """非流式：跑完流水线，返回 done 载荷（附带中间事件名序列）。"""
     events: list[str] = []
     done: Optional[dict[str, Any]] = None
-    async for ev in run_pipeline(deps, question=question, history=history, request_id=request_id):
+    async for ev in run_pipeline(
+        deps, question=question, history=history, request_id=request_id, mode=mode, no_cache=no_cache
+    ):
         events.append(str(ev.get("event") or ""))
         if ev.get("event") == "done":
             done = ev

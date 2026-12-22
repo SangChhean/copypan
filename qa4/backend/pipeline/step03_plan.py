@@ -10,12 +10,18 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any, Optional
 
 from hymn.catalog import ES_TO_SERIES, SERIES_TO_ES, get_catalog
 from pipeline.context import RequestContext
 from pipeline.schemas import Locator, Plan, QType, SubQuestion, TARGETED_TYPES
 from pipeline.step03_rules import apply_rule_plan
+
+
+# MCP 模式下仍走规则的来源（汇集、进展尚未做成 MCP 工具）
+MCP_KEEP_RULE_SOURCES = frozenset({"collection_rule", "advance_rule"})
 
 
 def fallback_plan(question: str, reason: str) -> Plan:
@@ -375,7 +381,16 @@ async def run(ctx: RequestContext, deps: Any) -> Plan:
     enabled = bool(cfg.get("rule_preplan_enabled", True))
 
     if enabled:
-        outcome = apply_rule_plan(ctx.question, ctx.question_orig, deps, bible=deps.bible)
+        outcome = await asyncio.to_thread(
+            apply_rule_plan, ctx.question, ctx.question_orig, deps, bible=deps.bible
+        )
+        if getattr(ctx, "mode", "rules") == "mcp":
+            # MCP 模式：第一类已交给大模型经 MCP 判断；这里只保留尚未 MCP 化的汇集/进展规则
+            from pipeline.step03_rules import RuleOutcome
+
+            src = getattr(outcome.plan, "source", None) if outcome.plan is not None else None
+            if src not in MCP_KEEP_RULE_SOURCES:
+                outcome = RuleOutcome()
         if outcome.early_done or (outcome.skip_llm and outcome.plan is not None):
             return commit_rule_outcome(ctx, deps, outcome)
         ctx.rule_hits = list(outcome.rule_hits)

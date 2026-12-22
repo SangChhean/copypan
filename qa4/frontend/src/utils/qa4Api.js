@@ -156,7 +156,11 @@ function _debugStreamEnabled() {
   return false
 }
 
-export async function streamAsk(question, history, onEvent) {
+/**
+ * opts.mode：'rules'（无 MCP）| 'mcp'（有 MCP）；不传按服务端配置。
+ * opts.noCache：不读入口缓存（对比测试用）。
+ */
+export async function streamAsk(question, history, onEvent, opts = {}) {
   const hist = truncateHistory(history || [], 3).map((t) => {
     const row = {
       question: t.question,
@@ -172,7 +176,12 @@ export async function streamAsk(question, history, onEvent) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${getToken()}`,
     },
-    body: JSON.stringify({ question, history: hist }),
+    body: JSON.stringify({
+      question,
+      history: hist,
+      ...(opts.mode ? { mode: opts.mode } : {}),
+      ...(opts.noCache ? { no_cache: true } : {}),
+    }),
   })
   if (!r.ok) {
     const data = await r.json().catch(() => ({}))

@@ -621,6 +621,14 @@ class PipelineFakeLLM:
         res = await self.complete(role, system, messages, step=step, max_tokens=max_tokens, cache=cache)
         return parse_json_loose(res.text), res
 
+    async def complete_tools(self, role, system, messages, tools, *, step, max_tokens=None, cache=None):
+        """假模型的 MCP 路由：一律选 answer_general（本地假流水线只验证接线，不判断意图）。"""
+        t0 = time.perf_counter()
+        self.calls.append({"op": "complete_tools", "role": role, "step": step, "n_tools": len(tools or [])})
+        res = self._result(role, step, "", t0)
+        res.stop_reason = "tool_use"
+        return [{"type": "tool_use", "id": "fake_tool", "name": "answer_general", "input": {"reason": "fake"}}], res
+
     async def stream(self, role, system, messages, *, step, max_tokens=None, cache=None):
         t0 = time.perf_counter()
         content = _content_of(system, messages)

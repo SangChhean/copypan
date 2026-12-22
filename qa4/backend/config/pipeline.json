@@ -1,4 +1,7 @@
 {
+  "qa_mode": "rules",
+  "mcp_route_max_tokens": 4000,
+  "mcp_route_max_rounds": 2,
   "_comment": "流水线参数（初始值，可调）。",
   "request_timeout_s": 180,
   "step_timeouts_s": {

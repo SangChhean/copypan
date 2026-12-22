@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 from typing import Any, Optional
 
@@ -259,7 +261,7 @@ async def run(ctx: RequestContext, deps: Any) -> list[Layers]:
                     ctx.definitions[w] = truncate_by_paragraph(c, maxc)
     if plan.sensitive:
         entries = [w for w in words if is_entry.get(w)] or words
-        ctx.devine = deps.devine.fetch(entries, int(deps.cfg.get("devine_max_items", 2)))
+        ctx.devine = await asyncio.to_thread(deps.devine.fetch, entries, int(deps.cfg.get("devine_max_items", 2)))
         if not deps.devine.available:
             ctx.record(4, devine_note=deps.devine.reason)
     ctx.record(4, layer1=[len(l.layer1) for l in layers], definitions=len(ctx.definitions), devine=len(ctx.devine))

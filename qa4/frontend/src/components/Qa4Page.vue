@@ -43,7 +43,12 @@
 
       <div v-else class="qa-chat">
         <div
-          v-for="m in messages"
+          v-for="g in messageGroups"
+          :key="g.key"
+          :class="g.items.length > 1 ? 'qa-compare-pair' : 'qa-msg-group'"
+        >
+        <div
+          v-for="m in g.items"
           :key="m.id"
           class="qa-msg-row"
           :class="m.role === 'user' ? 'qa-msg-row--user' : 'qa-msg-row--assistant'"
@@ -51,6 +56,13 @@
         >
           <div v-if="m.role === 'user'" class="qa-bubble qa-bubble-user">{{ m.content }}</div>
           <div v-else class="qa-bubble qa-bubble-assistant">
+            <div v-if="m.compare" class="qa-compare-head">
+              <span class="qa-compare-label" :class="'is-' + m.compare.mode">{{ m.compare.label }}</span>
+              <span v-if="m.doneMeta" class="qa-compare-stat">
+                费时 {{ m.elapsed }}s · 费用 ${{ Number(m.cost || 0).toFixed(4) }}
+              </span>
+              <div v-if="m.doneMeta" class="qa-compare-route">{{ compareRoute(m) }}</div>
+            </div>
             <div v-if="m.loading" class="qa-loading">
               <a-spin size="small" />
               <span class="qa-loading-text">{{ m.stepHint ? ('进行中… ' + m.stepHint) : '正在检索职事信息…' }}</span>
@@ -294,6 +306,7 @@
             </div>
           </div>
         </div>
+        </div>
       </div>
     </main>
 
@@ -390,6 +403,12 @@
           :disabled="!input.trim()"
           @click="submit"
         >问</a-button>
+        <a-button
+          class="qa-compare-btn"
+          :disabled="loading || !input.trim()"
+          title="同一个问题同时用「无 MCP」和「有 MCP」各跑一次，对比费时、费用"
+          @click="submitCompare"
+        >对比</a-button>
       </div>
     </footer>
     <CollectionReader
@@ -452,7 +471,6 @@ import {
 import { sourcesTitle, switchMessageLang } from '../utils/langSwitch.js'
 import {
   freezeElapsedOnFirstToken,
-  resolveAnswerElapsed,
 } from '../utils/answerMeta.js'
 import { createTypewriter } from '../utils/typewriter.js'
 import {
@@ -737,6 +755,40 @@ function displayPlain(m) {
   return m.translatedPlain || m.notFoundMsg || m.plain || ''
 }
 
+/** 消息分组：对比的两条回答并排成一组，其余每条一组。 */
+const messageGroups = computed(() => {
+  const groups = []
+  for (const m of messages.value) {
+    const last = groups[groups.length - 1]
+    if (m.compareGroup && last && last.compareGroup === m.compareGroup) {
+      last.items.push(m)
+    } else {
+      groups.push({ key: m.compareGroup ? `cmp-${m.compareGroup}` : `m-${m.id}`, compareGroup: m.compareGroup || null, items: [m] })
+    }
+  }
+  return groups
+})
+
+/** 对比：显示这一栏走了哪条路（规则命中 / MCP 选的工具与参数）。 */
+function compareRoute(m) {
+  const d = m.doneMeta || {}
+  if (m.compare?.mode === 'mcp') {
+    const info = d.mcp || {}
+    const calls = info.calls || []
+    if (!calls.length) return '路径：未调用工具（按一般问答）'
+    const parts = calls.map((c) => {
+      const args = Object.entries(c.args || {})
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ')
+      return `${c.tool}(${args})${c.status ? ' → ' + c.status : ''}`
+    })
+    return `路径：MCP ${parts.join('；')}`
+  }
+  const hits = (d.rule_hits || []).map((h) => h.kind).filter(Boolean)
+  if (hits.length) return `路径：规则命中 ${hits.join('、')}`
+  return `路径：规则未命中，交给大模型（${d.plan_source || '一般问答'}）`
+}
+
 async function submit() {
   const q = input.value.trim()
   if (!q || loading.value) return
@@ -744,10 +796,47 @@ async function submit() {
   input.value = ''
   asrError.value = false
   const uid = seq++
-  const aid = seq++
   messages.value.push({ id: uid, role: 'user', content: q })
-  const asst = {
-    id: aid,
+  const asst = newAssistantMsg(q)
+  messages.value.push(asst)
+  scrollToNewQuestion(uid)
+  loading.value = true
+  try {
+    await streamInto(asst, q, {})
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 对比：同一问题同时用「无 MCP」(rules) 与「有 MCP」(mcp) 各跑一次，不读缓存，两栏并排。 */
+async function submitCompare() {
+  const q = input.value.trim()
+  if (!q || loading.value) return
+  clearActiveTypewriter()
+  input.value = ''
+  asrError.value = false
+  const uid = seq++
+  const group = uid
+  messages.value.push({ id: uid, role: 'user', content: q })
+  const a = newAssistantMsg(q, { compare: { mode: 'rules', label: '无 MCP（规则）' }, compareGroup: group })
+  const b = newAssistantMsg(q, { compare: { mode: 'mcp', label: '有 MCP' }, compareGroup: group })
+  messages.value.push(a)
+  messages.value.push(b)
+  scrollToNewQuestion(uid)
+  loading.value = true
+  try {
+    await Promise.all([
+      streamInto(a, q, { mode: 'rules', noCache: true, isolated: true, history: [] }),
+      streamInto(b, q, { mode: 'mcp', noCache: true, isolated: true, history: [] }),
+    ])
+  } finally {
+    loading.value = false
+  }
+}
+
+function newAssistantMsg(q, extra = {}) {
+  return {
+    id: seq++,
     role: 'assistant',
     loading: true,
     stepHint: '',
@@ -788,10 +877,13 @@ async function submit() {
     translatedBib: '',
     translatedAnswers: {},
     question: q,
+    ...extra,
   }
-  messages.value.push(asst)
-  scrollToNewQuestion(uid)
-  loading.value = true
+}
+
+/** 把一次流式问答写进 asst。opts.mode / opts.noCache：对比用；opts.isolated：独立打字机（并排两栏同时打字）。 */
+async function streamInto(asst, q, opts = {}) {
+  const isolated = !!opts.isolated
   let st = createStreamState()
   const sendTime = Date.now()
   let firstTokenReceived = false
@@ -824,9 +916,9 @@ async function submit() {
       }
     },
   })
-  activeTypewriter = tw
+  if (!isolated) activeTypewriter = tw
   try {
-    await streamAsk(q, historyPayload(), async (ev) => {
+    await streamAsk(q, opts.history ?? historyPayload(), async (ev) => {
       st = applyEvent(st, ev)
       if (ev.event === 'step') {
         asst.stepHint = `步骤 ${ev.step}` + (ev.subq != null ? ` · 子问题 ${ev.subq}` : '')
@@ -907,6 +999,11 @@ async function submit() {
         asst.intent = 'hymn'
         asst.hymnGenerating = true
         asst.hymnData = st.hymnData
+        // 诗歌卡片出现即定格耗时
+        if (!firstTokenReceived) {
+          firstTokenReceived = true
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
+        }
       }
       if (ev.event === 'collection_data') {
         asst.intent = 'collection'
@@ -936,15 +1033,13 @@ async function submit() {
       }
       if (ev.event === 'done') {
         // 对齐 3.0 1627–1636：等队列空 → stopTypewriter → 再收尾
-        if (usedTypewriter && activeTypewriter === tw) {
+        if (usedTypewriter && (isolated || activeTypewriter === tw)) {
           await tw.waitUntilEmpty()
           tw.stop()
         }
+        // 费时口径：从问题发出到页面出现内容（浏览器计时）。前面没有内容事件的（提示、未找到、多选），以结束时为准
         if (!firstTokenReceived) {
-          asst.elapsed = resolveAnswerElapsed({
-            firstTokenElapsed: asst.elapsed,
-            elapsedMs: ev.elapsed_ms,
-          })
+          asst.elapsed = freezeElapsedOnFirstToken(asst.elapsed, sendTime)
         }
         asst.cost = Number(ev.cost) || 0
         asst.bibleGenerating = false
@@ -958,10 +1053,11 @@ async function submit() {
         incrementDailyUsageLocal()
       }
       // 流式事件 / 回答完成：不自动滚到底（computeChatScrollTarget('answer_done') => null）
-    })
+    }, { mode: opts.mode, noCache: opts.noCache })
     refreshDailyUsage()
   } catch (e) {
-    clearActiveTypewriter()
+    if (isolated) tw.stop()
+    else clearActiveTypewriter()
     const msg = e.message || String(e)
     asst.error = msg
     if (e instanceof ApiHttpError && e.status === 429) {
@@ -969,12 +1065,13 @@ async function submit() {
       refreshDailyUsage()
     }
   } finally {
-    if (activeTypewriter === tw) {
+    if (isolated) {
+      tw.clear()
+    } else if (activeTypewriter === tw) {
       tw.clear()
       activeTypewriter = null
     }
     asst.loading = false
-    loading.value = false
   }
 }
 
@@ -1591,6 +1688,44 @@ async function stopAndTranscribe() {
   padding-bottom: 8px;
 }
 .qa-msg-row { display: flex; width: 100%; }
+.qa-msg-group { display: contents; }
+.qa-compare-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.qa-compare-pair .qa-msg-row { min-width: 0; }
+.qa-compare-pair .qa-bubble-assistant { max-width: 100%; width: 100%; }
+.qa-compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--color-border);
+  font-size: 13px;
+}
+.qa-compare-label {
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #eef3fa;
+  color: #1f3864;
+}
+.qa-compare-label.is-mcp { background: #fdf3e2; color: #8a5a00; }
+.qa-compare-stat { color: var(--color-text-secondary); }
+.qa-compare-route {
+  width: 100%;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  word-break: break-all;
+}
+.qa-compare-btn { margin-left: 6px; }
+@media (max-width: 768px) {
+  .qa-compare-pair { grid-template-columns: 1fr; }
+}
 .qa-msg-row--user { justify-content: flex-end; }
 .qa-msg-row--assistant { justify-content: flex-start; }
 

@@ -672,6 +672,86 @@ class LLMClient:
             attempts=attempts,
         )
 
+    async def complete_tools(
+        self,
+        role: str,
+        system: SystemInput,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        step: str,
+        max_tokens: Optional[int] = None,
+        cache: Optional[dict[str, Any]] = None,
+    ) -> tuple[list[dict[str, Any]], LLMResult]:
+        """带工具的单次调用（MCP 路由用）。返回 (content 块列表, LLMResult)。
+
+        stop_reason 允许 tool_use / end_turn；不要求有文本。content 块以 dict 返回，
+        可原样放回下一轮 assistant 消息（含 thinking 签名）。
+        """
+        request_model, kwargs = self._build_kwargs(
+            role=role,
+            system=system,
+            messages=messages,
+            step=step,
+            max_tokens=max_tokens,
+            cache=cache,
+        )
+        kwargs["tools"] = tools
+        t0 = time.perf_counter()
+        msg, attempts = await self._create_with_retry(role, kwargs)
+        elapsed = time.perf_counter() - t0
+        resp_model = getattr(msg, "model", None)
+        mismatch = bool(resp_model and resp_model != request_model)
+        text, thinking_n = extract_text_blocks(getattr(msg, "content", None))
+        stop = getattr(msg, "stop_reason", None)
+        usage = usage_to_dict(getattr(msg, "usage", None))
+        usage["model_mismatch"] = mismatch
+        blocks: list[dict[str, Any]] = []
+        for b in getattr(msg, "content", None) or []:
+            if hasattr(b, "model_dump"):
+                blocks.append(b.model_dump(exclude_none=True))
+            elif isinstance(b, dict):
+                blocks.append(dict(b))
+        result = LLMResult(
+            text=text or "",
+            request_model=request_model,
+            response_model=resp_model,
+            id=getattr(msg, "id", None),
+            stop_reason=stop,
+            usage=usage,
+            thinking_blocks=thinking_n,
+            elapsed_s=round(elapsed, 4),
+            attempts=attempts,
+            ttft_s=None,
+            model_mismatch=mismatch,
+            step=step,
+            role=role,
+        )
+        ok = stop in ("tool_use", "end_turn")
+        self._emit_usage(
+            {
+                "ts": time.time(),
+                "ok": ok,
+                "error_type": None if ok else "LLMStopReasonError",
+                "step": step,
+                "role": role,
+                "request_model": request_model,
+                "response_model": resp_model,
+                "stop_reason": stop,
+                "usage": usage,
+                "elapsed_s": result.elapsed_s,
+                "attempts": attempts,
+                "model_mismatch": mismatch,
+                "ttft_s": None,
+                "text_meta": _content_meta(text or ""),
+            }
+        )
+        if not ok:
+            raise LLMStopReasonError(
+                str(stop), message=f"stop_reason={stop} step={step} role={role}", meta={"usage": usage}
+            )
+        return blocks, result
+
     async def complete_json(
         self,
         role: str,

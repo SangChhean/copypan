@@ -36,6 +36,9 @@ class HistoryTurn(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1)
     history: list[HistoryTurn] = Field(default_factory=list)
+    # 对比测试：rules（无 MCP，规则识别）| mcp（大模型经 MCP 调工具）；缺省按服务端配置
+    mode: Optional[str] = Field(default=None, pattern="^(rules|mcp)$")
+    no_cache: bool = False
 
 
 def _get_deps(request: Request):
@@ -74,7 +77,9 @@ async def ask(req: AskRequest, request: Request, username: str = Depends(require
     deps = _gate(request, username, req.question)
     rid = getattr(request.state, "request_id", None)
     history = [h.model_dump() for h in req.history]
-    result = await collect_ask(deps, question=req.question, history=history, request_id=rid)
+    result = await collect_ask(
+        deps, question=req.question, history=history, request_id=rid, mode=req.mode, no_cache=req.no_cache
+    )
     return result
 
 
@@ -92,7 +97,12 @@ async def stream(req: AskRequest, request: Request, username: str = Depends(requ
         async def produce():
             try:
                 async for ev in run_pipeline(
-                    deps, question=req.question, history=history, request_id=rid
+                    deps,
+                    question=req.question,
+                    history=history,
+                    request_id=rid,
+                    mode=req.mode,
+                    no_cache=req.no_cache,
                 ):
                     await q.put(ev)
             except Exception as e:

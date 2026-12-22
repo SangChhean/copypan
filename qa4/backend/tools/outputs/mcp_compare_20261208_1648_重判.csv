@@ -1,0 +1,181 @@
+﻿id,功能,写法,问题,模式,费时秒,费用美元,题型,识别,路径,提示/回答开头
+life-1,生命读经,标准写法,罗马书生命读经第3篇,无 MCP,0.14,0.0,生命读经,对,规则：life,
+life-1,生命读经,标准写法,罗马书生命读经第3篇,有 MCP,2.12,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-1,生命读经,标准写法,罗马书生命读经第3篇,无 MCP,0.06,0.0,生命读经,对,规则：life,
+life-1,生命读经,标准写法,罗马书生命读经第3篇,有 MCP,2.19,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-1,生命读经,标准写法,罗马书生命读经第3篇,无 MCP,0.07,0.0,生命读经,对,规则：life,
+life-1,生命读经,标准写法,罗马书生命读经第3篇,有 MCP,1.89,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,无 MCP,0.07,0.0,生命读经,对,规则：life,
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,有 MCP,1.77,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,无 MCP,0.07,0.0,生命读经,对,规则：life,
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,有 MCP,1.79,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,无 MCP,0.08,0.0,生命读经,对,规则：life,
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,有 MCP,2.19,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,无 MCP,0.11,0.0,生命读经,对,规则：life,
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,有 MCP,1.51,0.0024,生命读经,对,"MCP：get_life_study(book=创世记, message_number=1)→ok",
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,无 MCP,0.09,0.0,生命读经,对,规则：life,
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,有 MCP,1.47,0.0024,生命读经,对,"MCP：get_life_study(book=创世记, message_number=1)→ok",
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,无 MCP,0.1,0.0,生命读经,对,规则：life,
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,有 MCP,1.31,0.0024,生命读经,对,"MCP：get_life_study(book=创世记, message_number=1)→ok",
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,无 MCP,1.94,0.0056,生命读经,对,规则：life,
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,有 MCP,1.32,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,无 MCP,2.27,0.0057,生命读经,对,规则：life,
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,有 MCP,1.32,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,无 MCP,2.25,0.0059,生命读经,对,规则：life,
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,有 MCP,1.44,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok",
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,无 MCP,0.02,0.0,生命读经,对,规则：life,没有这一篇
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,有 MCP,2.7,0.0031,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=75)→not_found",罗马书生命读经共 69 篇，没有第 75 篇。
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,无 MCP,0.03,0.0,生命读经,对,规则：life,没有这一篇
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,有 MCP,2.49,0.0031,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=75)→not_found",罗马书生命读经共 69 篇，没有第 75 篇。
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,无 MCP,0.02,0.0,生命读经,对,规则：life,没有这一篇
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,有 MCP,1.41,0.0024,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=75)→not_found",罗马书生命读经共 69 篇，没有第 75 篇。
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,无 MCP,1.23,0.0,节期纲目,对,规则：feast,
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,2.0,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok",
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,无 MCP,0.07,0.0,节期纲目,对,规则：feast,
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,4.18,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok",
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,无 MCP,0.06,0.0,节期纲目,对,规则：feast,
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,1.72,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok",
+feast-2,节期纲目,口语1,98冬训第六篇,无 MCP,4.55,0.009,节期纲目,对,规则未命中→大模型（model）,
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.49,0.0029,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok",
+feast-2,节期纲目,口语1,98冬训第六篇,无 MCP,3.37,0.0073,节期纲目,错,规则未命中→大模型（model）,没有这一篇
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.48,0.0029,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok",
+feast-2,节期纲目,口语1,98冬训第六篇,无 MCP,4.12,0.0083,节期纲目,对,规则未命中→大模型（model）,
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.54,0.0029,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,无 MCP,8.52,0.0112,节期纲目,对,规则未命中→大模型（model）,
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,1.94,0.0034,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,无 MCP,9.29,0.0123,节期纲目,对,规则未命中→大模型（model）,
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,2.41,0.0034,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,无 MCP,8.22,0.011,节期纲目,对,规则未命中→大模型（model）,
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,1.67,0.0034,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,无 MCP,3.92,0.0099,节期纲目,错,规则未命中→大模型（model）,没有这一篇
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.44,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,无 MCP,5.11,0.0118,节期纲目,对,规则未命中→大模型（model）,
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.59,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,无 MCP,4.54,0.0103,节期纲目,错,规则未命中→大模型（model）,没有这一篇
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.45,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok",
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,无 MCP,0.03,0.0,节期纲目,对,规则：feast,没有这一篇
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.52,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→ok",没有这一篇
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,无 MCP,0.03,0.0,节期纲目,对,规则：feast,没有这一篇
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.49,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→ok",没有这一篇
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,无 MCP,0.03,0.0,节期纲目,对,规则：feast,没有这一篇
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.45,0.0029,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→ok",没有这一篇
+verse-1,经文,标准写法,约三16,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-1,经文,标准写法,约三16,有 MCP,1.32,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-1,经文,标准写法,约三16,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-1,经文,标准写法,约三16,有 MCP,1.07,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-1,经文,标准写法,约三16,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-1,经文,标准写法,约三16,有 MCP,1.23,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-2,经文,口语1,约翰福音三章十六节,无 MCP,0.03,0.0,经文,对,规则：scripture,
+verse-2,经文,口语1,约翰福音三章十六节,有 MCP,1.09,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-2,经文,口语1,约翰福音三章十六节,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-2,经文,口语1,约翰福音三章十六节,有 MCP,1.08,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-2,经文,口语1,约翰福音三章十六节,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-2,经文,口语1,约翰福音三章十六节,有 MCP,1.06,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-3,经文,口语2,给我看一下罗马书第八章,无 MCP,0.05,0.0,经文,对,规则：scripture,
+verse-3,经文,口语2,给我看一下罗马书第八章,有 MCP,1.1,0.0019,经文,对,MCP：get_verse(reference=罗8)→ok,
+verse-3,经文,口语2,给我看一下罗马书第八章,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-3,经文,口语2,给我看一下罗马书第八章,有 MCP,1.1,0.0019,经文,对,MCP：get_verse(reference=罗8)→ok,
+verse-3,经文,口语2,给我看一下罗马书第八章,无 MCP,0.02,0.0,经文,对,规则：scripture,
+verse-3,经文,口语2,给我看一下罗马书第八章,有 MCP,1.35,0.0019,经文,对,MCP：get_verse(reference=罗8)→ok,
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,无 MCP,36.93,0.2173,真理,错,规则未命中→大模型（model）,## 约翰福音三章十六节：神爱世人，甚至将祂的独生子赐给他们  【核心要点】「读经：约翰福音三章十六节：‘神爱世人，甚至
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,有 MCP,1.08,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,无 MCP,30.23,0.2038,真理,错,规则未命中→大模型（model）,## 神爱世人的经节：约翰福音三章十六节  【核心要点】「约翰福音三章十六节：‘神爱世人，甚至将祂的独生子赐给他们，叫一
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,有 MCP,1.03,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,无 MCP,36.28,0.2394,真理,错,规则未命中→大模型（model）,## 神爱世人记在约翰福音三章十六节  【核心要点】「读经：约翰福音三章十六节：‘神爱世人，甚至将祂的独生子赐给他们，叫
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,有 MCP,1.22,0.0019,经文,对,MCP：get_verse(reference=约3:16)→ok,
+verse-5,经文,出错/超出,约三40,无 MCP,0.03,0.0,经文,对,规则：scripture、scripture_oob,约翰福音第3章只有36节，没有第40节
+verse-5,经文,出错/超出,约三40,有 MCP,3.0,0.0051,经文,对,MCP：get_verse(reference=约3:40)→not_found,约翰福音第3章只有36节，没有第40节
+verse-5,经文,出错/超出,约三40,无 MCP,0.03,0.0,经文,对,规则：scripture、scripture_oob,约翰福音第3章只有36节，没有第40节
+verse-5,经文,出错/超出,约三40,有 MCP,3.72,0.0058,经文,对,MCP：get_verse(reference=约3:40)→not_found,约翰福音第3章只有36节，没有第40节
+verse-5,经文,出错/超出,约三40,无 MCP,0.03,0.0,经文,对,规则：scripture、scripture_oob,约翰福音第3章只有36节，没有第40节
+verse-5,经文,出错/超出,约三40,有 MCP,2.53,0.0045,经文,对,MCP：get_verse(reference=约3:40)→not_found,约翰福音第3章只有36节，没有第40节
+note-1,经文注解,标准写法,约三16的注解,无 MCP,0.05,0.0,注解,对,规则：notes,
+note-1,经文注解,标准写法,约三16的注解,有 MCP,1.03,0.0019,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-1,经文注解,标准写法,约三16的注解,无 MCP,0.04,0.0,注解,对,规则：notes,
+note-1,经文注解,标准写法,约三16的注解,有 MCP,1.03,0.0019,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-1,经文注解,标准写法,约三16的注解,无 MCP,0.05,0.0,注解,对,规则：notes,
+note-1,经文注解,标准写法,约三16的注解,有 MCP,0.96,0.0019,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,无 MCP,0.03,0.0,注解,对,规则：notes,
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,有 MCP,1.68,0.0024,注解,对,"MCP：get_verse_notes(reference=罗8:28, note_number=2)→ok",
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,无 MCP,0.02,0.0,注解,对,规则：notes,
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,有 MCP,2.14,0.0024,注解,对,"MCP：get_verse_notes(reference=罗8:28, note_number=2)→ok",
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,无 MCP,0.04,0.0,注解,对,规则：notes,
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,有 MCP,1.81,0.0024,注解,对,"MCP：get_verse_notes(reference=罗8:28, note_number=2)→ok",
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,无 MCP,0.04,0.0,注解,对,规则：notes,
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,有 MCP,1.1,0.002,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,无 MCP,0.06,0.0,注解,对,规则：notes,
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,有 MCP,1.31,0.002,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,无 MCP,0.04,0.0,注解,对,规则：notes,
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,有 MCP,1.22,0.002,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,无 MCP,0.04,0.0,注解,错,规则：topic_notes,没有找到与「神爱世人那节经文」相关的纲目
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,有 MCP,1.16,0.002,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,无 MCP,0.03,0.0,注解,错,规则：topic_notes,没有找到与「神爱世人那节经文」相关的纲目
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,有 MCP,1.16,0.002,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,无 MCP,0.03,0.0,注解,错,规则：topic_notes,没有找到与「神爱世人那节经文」相关的纲目
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,有 MCP,1.23,0.002,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,
+note-5,经文注解,出错/超出,约三16注20,无 MCP,0.06,0.0,注解,对,规则：notes,约3:16 只有 3 条注解，没有第20条
+note-5,经文注解,出错/超出,约三16注20,有 MCP,1.39,0.0024,注解,对,"MCP：get_verse_notes(reference=约3:16, note_number=20)→not_found",约3:16 只有 3 条注解，没有第20条
+note-5,经文注解,出错/超出,约三16注20,无 MCP,0.04,0.0,注解,对,规则：notes,约3:16 只有 3 条注解，没有第20条
+note-5,经文注解,出错/超出,约三16注20,有 MCP,1.25,0.0024,注解,对,"MCP：get_verse_notes(reference=约3:16, note_number=20)→not_found",约3:16 只有 3 条注解，没有第20条
+note-5,经文注解,出错/超出,约三16注20,无 MCP,0.05,0.0,注解,对,规则：notes,约3:16 只有 3 条注解，没有第20条
+note-5,经文注解,出错/超出,约三16注20,有 MCP,1.38,0.0024,注解,对,"MCP：get_verse_notes(reference=约3:16, note_number=20)→not_found",约3:16 只有 3 条注解，没有第20条
+topic-1,查注解,标准写法,生命相关的注解,无 MCP,3.05,0.0,注解,对,规则：topic_notes,
+topic-1,查注解,标准写法,生命相关的注解,有 MCP,4.22,0.0019,注解,对,MCP：search_topic_notes(topic=生命)→ok,
+topic-1,查注解,标准写法,生命相关的注解,无 MCP,3.07,0.0,注解,对,规则：topic_notes,
+topic-1,查注解,标准写法,生命相关的注解,有 MCP,4.09,0.0019,注解,对,MCP：search_topic_notes(topic=生命)→ok,
+topic-1,查注解,标准写法,生命相关的注解,无 MCP,2.93,0.0,注解,对,规则：topic_notes,
+topic-1,查注解,标准写法,生命相关的注解,有 MCP,4.09,0.0019,注解,对,MCP：search_topic_notes(topic=生命)→ok,
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,无 MCP,6.75,0.0062,注解,对,规则未命中→大模型（topic_notes_model）,
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,有 MCP,1.52,0.002,注解,对,MCP：search_topic_notes(topic=基督的身体)→ok,
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,无 MCP,7.64,0.0061,注解,对,规则未命中→大模型（topic_notes_model）,
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,有 MCP,1.62,0.002,注解,对,MCP：search_topic_notes(topic=基督的身体)→ok,
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,无 MCP,6.7,0.006,注解,对,规则未命中→大模型（topic_notes_model）,
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,有 MCP,1.71,0.002,注解,对,MCP：search_topic_notes(topic=基督的身体)→ok,
+topic-3,查注解,口语2,帮我找关于称义的注解,无 MCP,0.1,0.0,注解,对,规则：topic_notes,
+topic-3,查注解,口语2,帮我找关于称义的注解,有 MCP,1.66,0.0019,注解,对,MCP：search_topic_notes(topic=称义)→ok,
+topic-3,查注解,口语2,帮我找关于称义的注解,无 MCP,0.12,0.0,注解,对,规则：topic_notes,
+topic-3,查注解,口语2,帮我找关于称义的注解,有 MCP,1.91,0.0019,注解,对,MCP：search_topic_notes(topic=称义)→ok,
+topic-3,查注解,口语2,帮我找关于称义的注解,无 MCP,0.12,0.0,注解,对,规则：topic_notes,
+topic-3,查注解,口语2,帮我找关于称义的注解,有 MCP,2.21,0.0019,注解,对,MCP：search_topic_notes(topic=称义)→ok,
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,无 MCP,7.86,0.0058,注解,对,规则未命中→大模型（topic_notes_model）,
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,有 MCP,4.12,0.002,注解,对,MCP：search_topic_notes(topic=召会)→ok,
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,无 MCP,7.87,0.0058,注解,对,规则未命中→大模型（topic_notes_model）,
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,有 MCP,4.46,0.002,注解,对,MCP：search_topic_notes(topic=召会)→ok,
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,无 MCP,8.51,0.0063,注解,对,规则未命中→大模型（topic_notes_model）,
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,有 MCP,3.8,0.002,注解,对,MCP：search_topic_notes(topic=召会)→ok,
+topic-5,查注解,出错/超出,量子力学相关的注解,无 MCP,0.03,0.0,注解,对,规则：topic_notes,没有找到与「量子力学」相关的纲目
+topic-5,查注解,出错/超出,量子力学相关的注解,有 MCP,1.89,0.0038,注解,对,MCP：search_topic_notes(topic=量子力学)→ok,没有找到与「量子力学」相关的纲目
+topic-5,查注解,出错/超出,量子力学相关的注解,无 MCP,0.03,0.0,注解,对,规则：topic_notes,没有找到与「量子力学」相关的纲目
+topic-5,查注解,出错/超出,量子力学相关的注解,有 MCP,2.2,0.0043,注解,对,MCP：search_topic_notes(topic=量子力学)→ok,没有找到与「量子力学」相关的纲目
+topic-5,查注解,出错/超出,量子力学相关的注解,无 MCP,0.03,0.0,注解,对,规则：topic_notes,没有找到与「量子力学」相关的纲目
+topic-5,查注解,出错/超出,量子力学相关的注解,有 MCP,1.88,0.0038,注解,对,MCP：search_topic_notes(topic=量子力学)→ok,没有找到与「量子力学」相关的纲目
+hymn-1,诗歌,标准写法,诗歌第15首,无 MCP,0.24,0.0,诗歌,对,规则：hymn,
+hymn-1,诗歌,标准写法,诗歌第15首,有 MCP,1.64,0.0022,诗歌,对,"MCP：get_hymn(series=big, number=15)→ok",
+hymn-1,诗歌,标准写法,诗歌第15首,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-1,诗歌,标准写法,诗歌第15首,有 MCP,1.67,0.0022,诗歌,对,"MCP：get_hymn(series=big, number=15)→ok",
+hymn-1,诗歌,标准写法,诗歌第15首,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-1,诗歌,标准写法,诗歌第15首,有 MCP,2.0,0.0022,诗歌,对,"MCP：get_hymn(series=big, number=15)→ok",
+hymn-2,诗歌,口语1,补充本第十二首,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-2,诗歌,口语1,补充本第十二首,有 MCP,1.37,0.0023,诗歌,对,"MCP：get_hymn(series=sup, number=12)→ok",
+hymn-2,诗歌,口语1,补充本第十二首,无 MCP,0.03,0.0,诗歌,对,规则：hymn,
+hymn-2,诗歌,口语1,补充本第十二首,有 MCP,1.16,0.0023,诗歌,对,"MCP：get_hymn(series=sup, number=12)→ok",
+hymn-2,诗歌,口语1,补充本第十二首,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-2,诗歌,口语1,补充本第十二首,有 MCP,1.45,0.0023,诗歌,对,"MCP：get_hymn(series=sup, number=12)→ok",
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,有 MCP,1.31,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=538)→ok",
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,有 MCP,1.34,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=538)→ok",
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,无 MCP,0.04,0.0,诗歌,对,规则：hymn,
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,有 MCP,1.11,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=538)→ok",
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,无 MCP,31.9,0.1578,真理,错,规则未命中→大模型（model）,## 我生命有何等奇妙的大改变，自基督来住在我心  【核心要点】「再如二百四十一首：‘我生命有何等奇妙的大改变，自基督来
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,有 MCP,1.32,0.0021,诗歌,对,MCP：get_hymn(lyric=自基督来住在我心)→ok,
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,无 MCP,31.1,0.1559,真理,错,规则未命中→大模型（model）,## 喜乐潮溢我魂——诗歌二百四十一首  【核心要点】「‘我生命有何等奇妙的大改变，自基督来住在我心；神荣耀的光辉，照耀
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,有 MCP,1.28,0.0021,诗歌,对,MCP：get_hymn(lyric=自基督来住在我心)→ok,
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,无 MCP,26.2,0.1708,真理,错,规则未命中→大模型（model）,## 诗歌二四一首：自基督来住在我心  【核心要点】「第七十九首（诗歌二四一首，沪一七五首）＊」[1] 李常受弟兄也说：
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,有 MCP,1.08,0.0021,诗歌,对,MCP：get_hymn(lyric=自基督来住在我心)→ok,
+hymn-5,诗歌,出错/超出,诗歌第2000首,无 MCP,0.03,0.0,诗歌,对,规则：hymn,无此首 大本 2000
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.34,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",大本诗歌共 780 首，没有第 2000 首。
+hymn-5,诗歌,出错/超出,诗歌第2000首,无 MCP,0.03,0.0,诗歌,对,规则：hymn,无此首 大本 2000
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.23,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",大本诗歌共 780 首，没有第 2000 首。
+hymn-5,诗歌,出错/超出,诗歌第2000首,无 MCP,0.03,0.0,诗歌,对,规则：hymn,无此首 大本 2000
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.16,0.0023,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",大本诗歌共 780 首，没有第 2000 首。
