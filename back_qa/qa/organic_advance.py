@@ -455,6 +455,8 @@ def _contains_loosely(text: str, part: str) -> bool:
     return all(c in chars for c in _PUNCT_SPACE_RE.sub("", _HOW_RE.sub("如何", part)))
 
 
+# 「这项真理」「这个启示」是指代前面的主题，其中的「真理」「启示」不算词条
+_POINTER_RE = re.compile("[这那该此][一项个些种方面]*(?:" + "|".join(FOLLOWER_TERMS) + ")")
 _SENTENCE_RE = re.compile(r"[。？！；?!;\r\n]+")
 
 
@@ -462,13 +464,16 @@ def _drop_remaining_titles(titles: list[str], question: str, evidence: str, rema
                            groups: list[dict]) -> list[str]:
     """
     混合题：某个词条只出现在证据所在句以外、且出现在 remaining 里 → 它属于其他问题，去掉为它选的篇。
-    找不到证据在哪一句时原样返回。
+    找不到证据在哪一句，或那一句里没有任何词条（用「它、这项真理」等指代）时，原样返回。
     """
     sentences = [s for s in (_normalize(p) for p in _SENTENCE_RE.split(question)) if s]
     ev = _PUNCT_SPACE_RE.sub("", _normalize(evidence))
     asked = [s for s in sentences if ev in _PUNCT_SPACE_RE.sub("", s)] \
         or [s for s in sentences if _contains_loosely(s, ev)]
     if not ev or not asked:
+        return titles
+    named = [_POINTER_RE.sub(" ", s) for s in asked]
+    if not any(_normalize(g["term"]) in s for g in groups for s in named):
         return titles
     rem = _normalize(remaining)
     dropped, kept = [], []

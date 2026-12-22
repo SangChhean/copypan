@@ -671,6 +671,8 @@ class MixedTitlesTest(unittest.TestCase):
             # 「身体的一」那篇同时是「基督的身体」的相关篇，照样去掉
             ("基督的身体有何进展；身体的一是什么意思", ["基督生机的身体", "基督身体的一"],
              "身体的一是什么意思？", "有何进展", ["基督生机的身体"]),
+            ("基督的身体在职事中如何发展？身体的一又是什么意思？", ["基督生机的身体", "基督身体的一"],
+             "基督身体的一是什么意思？", "在职事中如何发展", ["基督生机的身体"]),
             # 次序相反、换行分句、证据有漏字
             ("什么是神的分赐\n神的经纶在职事信息中怎样发展", ["神的分赐", "神的经纶"],
              "什么是神的分赐？", "在职事中如何发展", ["神的经纶"]),
@@ -692,6 +694,16 @@ class MixedTitlesTest(unittest.TestCase):
         # 各句都在问进展：词条没有进入其他问题
         q = "神的经纶如何发展？神的分赐如何加深？什么是得胜者？"
         self.assertEqual(self._titles(q, both, "什么是得胜者？", "如何发展"), both)
+
+    def test_pronoun_sentence_keeps_titles(self):
+        # 问进展的那一句只用代词，没有词条 → 照 Haiku 选的篇，remaining 保留
+        for q, ev in (("基督的身体是什么？它在职事中如何发展？", "在职事中如何发展"),
+                      ("什么是基督的身体？这项真理在职事信息中怎样推进？", "在职事中如何推进")):
+            with self.subTest(q=q):
+                res = asyncio.run(oa.judge(q, oa.prefilter(q), FakeLLM(
+                    _reply(True, ["基督生机的身体"], "基督的身体是什么？", ev))))
+                self.assertEqual(res["titles"], ["基督生机的身体"])
+                self.assertEqual(res["remaining"], "基督的身体是什么？")
 
     def test_evidence_sentence_unknown(self):
         # 证据跨了两句，定位不到 → 不做这一步
