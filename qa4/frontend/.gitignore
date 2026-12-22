@@ -3,3 +3,4 @@ dist/
 *.timestamp-*.mjs
 .env.local
 public/lsm/
+qa4_dist.zip
