@@ -1,9 +1,32 @@
 <template>
   <div class="qa-root">
+    <ConvSidebar
+      :open="sidebarOpen"
+      :items="convs"
+      :current-id="currentConvId"
+      :loading-list="convsLoading"
+      :busy="loading"
+      @toggle="toggleSidebar"
+      @new="newConversation"
+      @open="openConversation"
+      @rename="onRenameConv"
+      @remove="onRemoveConv"
+    />
+    <div class="qa-col">
     <header class="qa-header">
       <div class="qa-header-inner">
         <div class="qa-logo">
-          <span class="qa-logo-text">职事信息问答</span>
+          <button
+            v-if="!sidebarOpen"
+            type="button"
+            class="qa-side-toggle"
+            title="打开对话记录"
+            aria-label="打开对话记录"
+            @click="toggleSidebar"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+          </button>
+          <span class="qa-logo-text">{{ currentConvTitle || '职事信息问答' }}</span>
         </div>
         <div class="qa-header-right">
           <span
@@ -66,6 +89,10 @@
             <div v-if="m.loading" class="qa-loading">
               <a-spin size="small" />
               <span class="qa-loading-text">{{ m.stepHint ? (m.stepHint.startsWith('正在') || m.stepHint.startsWith('资料') ? m.stepHint : '进行中… ' + m.stepHint) : '正在检索职事信息…' }}</span>
+            </div>
+            <div v-if="m.loading && m.outline && m.outline.length" class="qa-outline-preview">
+              <div class="qa-outline-title">接下来会讲：</div>
+              <ol><li v-for="(h, hi) in m.outline" :key="hi">{{ h }}</li></ol>
             </div>
 
             <div v-if="m.plan && !m.loading" class="qa-plan">
@@ -411,6 +438,7 @@
         >对比</a-button>
       </div>
     </footer>
+    </div>
     <CollectionReader
       :open="!!readerOpen"
       :message-id="readerMessageId"
@@ -422,7 +450,7 @@
 <script setup>
 import { ref, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { message } from 'ant-design-vue'
+import { message, Modal } from 'ant-design-vue'
 import {
   getToken,
   clearAuth,
@@ -442,6 +470,16 @@ import HymnMessage from './HymnMessage.vue'
 import CollectionMessage from './CollectionMessage.vue'
 import CollectionReader from './CollectionReader.vue'
 import AdvanceMessage from './AdvanceMessage.vue'
+import ConvSidebar from './ConvSidebar.vue'
+import {
+  listConversations,
+  createConversation,
+  getConversation,
+  appendMessages,
+  renameConversation,
+  deleteConversation,
+  snapshotMessage,
+} from '../utils/convApi.js'
 import {
   createStreamState,
   applyEvent,
@@ -556,6 +594,137 @@ const readerOpen = ref(false)
 const readerMessageId = ref('')
 let seq = 1
 
+// ---- 对话记录（存在服务器，按用户分开）----
+const convs = ref([])
+const convsLoading = ref(false)
+const currentConvId = ref('')
+const sidebarOpen = ref(readSidebarPref())
+const currentConvTitle = computed(() => (convs.value.find((c) => c.id === currentConvId.value) || {}).title || '')
+
+function readSidebarPref() {
+  try {
+    const v = localStorage.getItem('qa4_sidebar_open')
+    if (v === '0') return false
+    if (v === '1') return true
+  } catch (_) {
+    /* ignore */
+  }
+  return typeof window === 'undefined' || window.innerWidth > 768
+}
+function toggleSidebar() {
+  sidebarOpen.value = !sidebarOpen.value
+  try {
+    if (window.innerWidth > 768) localStorage.setItem('qa4_sidebar_open', sidebarOpen.value ? '1' : '0')
+  } catch (_) {
+    /* ignore */
+  }
+}
+function closeSidebarOnMobile() {
+  if (typeof window !== 'undefined' && window.innerWidth <= 768) sidebarOpen.value = false
+}
+async function loadConvs() {
+  convsLoading.value = !convs.value.length
+  try {
+    convs.value = await listConversations()
+  } catch (_) {
+    /* 对话记录暂时取不到：不影响问答 */
+  } finally {
+    convsLoading.value = false
+  }
+}
+function setConvQuery(id) {
+  const q = { ...route.query }
+  if (id) q.c = id
+  else delete q.c
+  router.replace({ query: q }).catch(() => {})
+}
+async function openConversation(id) {
+  if (loading.value || !id) return
+  if (id === currentConvId.value && messages.value.length) {
+    closeSidebarOnMobile()
+    return
+  }
+  clearActiveTypewriter()
+  stopTTS()
+  try {
+    const c = await getConversation(id)
+    const rows = []
+    for (const it of c.messages || []) {
+      if (it.role === 'user') rows.push({ id: seq++, role: 'user', content: it.content })
+      else rows.push({ ...newAssistantMsg(''), ...(it.data || {}), id: seq++, loading: false, translating: false })
+    }
+    // 对比两栏用 compareGroup 配对：换成新号，免得和本页新问的撞号
+    const remap = new Map()
+    for (const r of rows) {
+      if (r.compareGroup != null) {
+        if (!remap.has(r.compareGroup)) remap.set(r.compareGroup, seq++)
+        r.compareGroup = remap.get(r.compareGroup)
+      }
+    }
+    messages.value = rows
+    currentConvId.value = id
+    setConvQuery(id)
+    closeSidebarOnMobile()
+    nextTick(() => {
+      if (mainEl.value) mainEl.value.scrollTop = 0
+    })
+  } catch (e) {
+    message.error(e.message || '打开对话失败')
+    if (String(e.message || '').includes('不存在')) {
+      setConvQuery('')
+      loadConvs()
+    }
+  }
+}
+/** 一问一答（或对比两栏）完成后存进当前对话；还没有对话就先建一个，标题用问题截断。 */
+async function saveTurn(userMsg, asstMsgs) {
+  try {
+    let id = currentConvId.value
+    if (!id) {
+      const c = await createConversation(userMsg.content || '')
+      id = c.id
+      currentConvId.value = id
+      setConvQuery(id)
+    }
+    const items = [{ role: 'user', content: userMsg.content || '', data: {} }]
+    for (const a of asstMsgs) {
+      const row = messageRowById(a.id) || a
+      items.push({ role: 'assistant', content: row.plain || row.notFoundMsg || '', data: snapshotMessage(row) })
+    }
+    await appendMessages(id, items)
+    loadConvs()
+  } catch (_) {
+    /* 存记录失败不打断问答 */
+  }
+}
+async function onRenameConv(c, title) {
+  try {
+    await renameConversation(c.id, title)
+    c.title = title
+    loadConvs()
+  } catch (e) {
+    message.error(e.message || '改名失败')
+  }
+}
+function onRemoveConv(c) {
+  Modal.confirm({
+    title: '删除这个对话？',
+    content: `「${c.title || '新对话'}」删除后不能恢复。`,
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      try {
+        await deleteConversation(c.id)
+        if (c.id === currentConvId.value) newConversation()
+        loadConvs()
+      } catch (e) {
+        message.error(e.message || '删除失败')
+      }
+    },
+  })
+}
+
 function openCollectionReader(item) {
   const mid = item && item.id ? String(item.id) : ''
   if (!mid) return
@@ -634,6 +803,9 @@ function incrementDailyUsageLocal() {
 
 onMounted(() => {
   refreshDailyUsage()
+  loadConvs()
+  const cq = route.query && route.query.c
+  if (cq) openConversation(String(cq))
 })
 
 onBeforeUnmount(() => {
@@ -652,8 +824,14 @@ function goAdmin() {
 }
 
 function newConversation() {
+  if (loading.value) return
   clearActiveTypewriter()
-  window.location.reload()
+  stopTTS()
+  messages.value = []
+  currentConvId.value = ''
+  input.value = ''
+  setConvQuery('')
+  closeSidebarOnMobile()
 }
 
 function fillExample(ex) {
@@ -816,7 +994,8 @@ async function submit() {
   input.value = ''
   asrError.value = false
   const uid = seq++
-  messages.value.push({ id: uid, role: 'user', content: q })
+  const userMsg = { id: uid, role: 'user', content: q }
+  messages.value.push(userMsg)
   const asst = newAssistantMsg(q)
   messages.value.push(asst)
   scrollToNewQuestion(uid)
@@ -826,6 +1005,7 @@ async function submit() {
   } finally {
     loading.value = false
   }
+  saveTurn(userMsg, [asst])
 }
 
 /** 对比：同一问题同时用「无 MCP」(rules) 与「有 MCP」(mcp) 各跑一次，不读缓存，两栏并排。 */
@@ -837,7 +1017,8 @@ async function submitCompare() {
   asrError.value = false
   const uid = seq++
   const group = uid
-  messages.value.push({ id: uid, role: 'user', content: q })
+  const userMsg = { id: uid, role: 'user', content: q }
+  messages.value.push(userMsg)
   const a = newAssistantMsg(q, { compare: { mode: 'rules', label: '无 MCP（规则）' }, compareGroup: group })
   const b = newAssistantMsg(q, { compare: { mode: 'mcp', label: '有 MCP' }, compareGroup: group })
   messages.value.push(a)
@@ -852,6 +1033,7 @@ async function submitCompare() {
   } finally {
     loading.value = false
   }
+  saveTurn(userMsg, [a, b])
 }
 
 function newAssistantMsg(q, extra = {}) {
@@ -945,6 +1127,9 @@ async function streamInto(asst, q, opts = {}) {
           ? ev.note
           : `步骤 ${ev.step}` + (ev.subq != null ? ` · 子问题 ${ev.subq}` : '')
         updateSubqProgress(asst, st)
+      }
+      if (ev.event === 'outline') {
+        asst.outline = Array.isArray(ev.items) ? ev.items : []
       }
       if (ev.event === 'plan') {
         asst.plan = ev
@@ -1594,20 +1779,42 @@ async function stopAndTranscribe() {
 <style scoped>
 .qa-root {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   height: 100vh;
   background: var(--color-bg);
+  overflow: hidden;
 }
+.qa-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.qa-side-toggle {
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-right: 4px;
+}
+.qa-side-toggle:hover { background: rgba(0, 0, 0, 0.06); color: var(--color-text); }
 
 .qa-header {
   flex-shrink: 0;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
+  border-bottom: 1px solid transparent;
+  background: var(--color-bg);
 }
 .qa-header-inner {
-  max-width: min(860px, 90vw);
+  max-width: 100%;
   margin: 0 auto;
-  padding: 14px 24px;
+  padding: 10px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1640,7 +1847,8 @@ async function stopAndTranscribe() {
   color: var(--color-primary);
   background: #fdf8ee;
 }
-.qa-logo { display: flex; align-items: center; gap: 8px; }
+.qa-logo { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.qa-logo-text { font-size: 15px; font-weight: 600; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
 .qa-logo-text {
   font-size: 30px;
   font-weight: 400;
@@ -1702,7 +1910,7 @@ async function stopAndTranscribe() {
 }
 
 .qa-chat {
-  max-width: min(860px, 90vw);
+  max-width: min(800px, 92vw);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1746,6 +1954,9 @@ async function stopAndTranscribe() {
   white-space: pre-line;
 }
 .qa-compare-btn { margin-left: 6px; }
+.qa-outline-preview { margin: 6px 0 4px 26px; font-size: 13px; color: var(--color-text-secondary); }
+.qa-outline-preview ol { margin: 2px 0 0; padding-left: 20px; }
+.qa-outline-title { font-weight: 600; }
 @media (max-width: 768px) {
   .qa-compare-pair { grid-template-columns: 1fr; }
 }
@@ -1753,16 +1964,16 @@ async function stopAndTranscribe() {
 .qa-msg-row--assistant { justify-content: flex-start; }
 
 .qa-bubble {
-  border-radius: var(--radius);
+  border-radius: 14px;
   padding: 14px 18px;
-  line-height: 1.8;
-  font-size: 15px;
+  line-height: 1.9;
+  font-size: 16px;
 }
 .qa-bubble-user {
   max-width: 78%;
-  background: var(--color-primary);
-  color: #fff;
-  border-bottom-right-radius: 2px;
+  background: #efe7d8;
+  color: var(--color-text);
+  border-bottom-right-radius: 4px;
   word-break: break-word;
 }
 .qa-bubble-assistant {
@@ -2276,13 +2487,17 @@ async function stopAndTranscribe() {
 
 .qa-footer {
   flex-shrink: 0;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-surface);
-  padding: 16px 24px 20px;
+  background: linear-gradient(to bottom, rgba(250, 248, 245, 0), var(--color-bg) 30%);
+  padding: 8px 24px 18px;
 }
 .qa-input-wrap {
-  max-width: min(860px, 90vw);
+  max-width: min(800px, 92vw);
   margin: 0 auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  padding: 8px 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
   display: flex;
   flex-direction: row;
   gap: 8px;
@@ -2295,7 +2510,11 @@ async function stopAndTranscribe() {
   font-family: inherit !important;
   font-size: 15px !important;
   resize: none;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
+.qa-submit-btn, .qa-compare-btn { border-radius: 10px !important; }
 .qa-submit-btn {
   height: 40px;
   min-width: 80px;

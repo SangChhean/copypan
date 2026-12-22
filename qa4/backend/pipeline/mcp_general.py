@@ -23,6 +23,8 @@ from pipeline.context import RequestContext, step_event
 from pipeline.schemas import Answer, Citation, Plan
 
 logger = logging.getLogger("qa4.mcp_general")
+for _n in ("mcp", "mcp.server", "mcp.server.lowlevel.server"):
+    logging.getLogger(_n).setLevel(logging.WARNING)
 
 
 def _tool_text(res: Any) -> str:
@@ -112,17 +114,32 @@ def _short(v: Any, n: int = 60) -> Any:
     return v
 
 
-async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
+_TARGETED = ("get_life_study", "get_feast_outline", "get_verse", "get_verse_notes", "search_topic_notes", "get_hymn")
+
+
+def outline_heads(notes: str) -> list[str]:
+    """写作要点里「小标题：A｜B｜C」一行 → [A, B, C]，给页面先显示「接下来会讲」。"""
+    for line in (notes or "").splitlines():
+        m = re.match(r"^\s*[\-\*]?\s*小标题\s*[:：]\s*(.+)$", line)
+        if m:
+            parts = [x.strip(" 　*") for x in re.split(r"[｜|]", m.group(1)) if x.strip(" 　*")]
+            return parts[:8]
+    return []
+
+
+async def run(ctx: RequestContext, deps: Any, *, unified: bool = False) -> AsyncIterator[dict[str, Any]]:
+    """unified=True：前台判断与查资料合成一次——大模型同时看得到 6 个定向工具；
+    第一轮若调了定向工具且核对通过，把规则结果放进 ctx.mcp_targeted 后结束，由编排器按定向直出。"""
     from mcp.shared.memory import create_connected_server_and_client_session
 
     from mcp_tools.cite import CitationRewriter
     from mcp_tools.general import Materials, build_server, progress_text
-    from prompts.prompts import MCP_GENERAL_RESEARCH, MCP_GENERAL_VERSION, MCP_GENERAL_WRITE
+    from prompts.prompts import MCP_GENERAL_RESEARCH, MCP_GENERAL_TARGETED, MCP_GENERAL_VERSION, MCP_GENERAL_WRITE
 
     cfg = deps.cfg
     max_rounds = int(cfg.get("mcp_general_max_rounds", 8))
     mats = Materials(char_budget=int(cfg.get("mcp_general_char_budget", 50000)))
-    srv, gt = build_server(deps, mats, per_call=int(cfg.get("mcp_general_per_call", 10)))
+    srv, gt = build_server(deps, mats, per_call=int(cfg.get("mcp_general_per_call", 10)), with_targeted=unified)
     question = ctx.question_orig or ctx.question
     gt.question = question
     ctx.plan = Plan(main_type="默认", source="mcp_general", understanding="")
@@ -131,7 +148,10 @@ async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
     t0 = time.perf_counter()
 
     yield step_event(6, "开始", note="正在理解问题…")
-    system = [{"type": "text", "text": MCP_GENERAL_RESEARCH, "cacheable": True}]
+    import datetime as _dt
+
+    sys_text = MCP_GENERAL_RESEARCH + (MCP_GENERAL_TARGETED.format(today=_dt.date.today().isoformat()) if unified else "")
+    system = [{"type": "text", "text": sys_text, "cacheable": True}]
     notes = ""
     async with create_connected_server_and_client_session(srv) as session:
         listed = await session.list_tools()
@@ -177,8 +197,26 @@ async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
                     content = _tool_text(tres)
                     is_err = bool(getattr(tres, "isError", False))
                 except Exception as e:
+                    tres = None
                     content = f"工具出错（{type(e).__name__}），请换个方法查。"
                     is_err = True
+                if name in _TARGETED and tres is not None:
+                    from pipeline.mcp_router import _tool_payload
+
+                    payload = _tool_payload(tres)
+                    status = str(payload.get("status") or "invalid")
+                    rec["calls"].append({"tool": name, "args": {k: _short(v) for k, v in args.items() if v not in (None, "", [])},
+                                         "status": status, "canonical": payload.get("canonical")})
+                    if status in ("ok", "not_found", "choose") and payload.get("outcome"):
+                        # 定向：交回编排器直出原文，不再查资料、不写回答
+                        ctx.mcp_targeted = {"tool": name, "args": args, "status": status, "payload": payload}
+                        info["stop"] = f"targeted:{name}"
+                        ctx.record(6, mcp_general=info)
+                        return
+                    content = str(payload.get("summary") or "核对不过") + "（如果用户其实是问意思、真理，就改用查资料的工具。）"
+                    is_err = True
+                    results.append({"type": "tool_result", "tool_use_id": u.get("id"), "content": content, "is_error": True})
+                    continue
                 rec["calls"].append(
                     {"tool": name, "args": {k: _short(v) for k, v in args.items() if v not in (None, "", [])},
                      "new_passages": len(mats.items) - n_before, "error": is_err}
@@ -198,11 +236,22 @@ async def run(ctx: RequestContext, deps: Any) -> AsyncIterator[dict[str, Any]]:
 
     if not mats.items:
         ctx.not_found = True
-        text = notes if "范围外" in notes else str(cfg.get("not_found_message"))
+        if "范围外" in notes:
+            first = next((l for l in notes.splitlines() if "范围外" in l), "")
+            reason = re.sub(r"^\s*范围外\s*[:：]\s*", "", first).strip()
+            reason = re.split(r"【写作要点】", reason)[0].strip()
+            text = (reason + "\n\n" if reason else "") + "本问答只根据倪柝声、李常受两位弟兄的职事信息回答问题；这类问题请另找合适的资料。"
+            info["out_of_scope"] = True
+        else:
+            text = str(cfg.get("not_found_message"))
         ctx.answer = Answer(text=text, not_found=True)
         yield step_event(6, "完成", passages=0)
         return
     yield step_event(6, "完成", passages=len(mats.items))
+    heads = outline_heads(notes)
+    if heads:
+        info["heads"] = heads
+        yield {"event": "outline", "items": heads}
 
     # ---------------- 写回答 ----------------
     yield step_event(8, "开始", note="资料已备齐，正在写回答…")

@@ -193,7 +193,8 @@ async def run_pipeline(
     try:
         # ---- 1 入口缓存 ----
         yield step_event(1, "开始")
-        hit = None if no_cache else step01_entry.cache_lookup(ctx, deps)
+        # MCP 模式暂不读缓存：缓存键不分模式，读到的可能是九步流程的旧答案
+        hit = None if (no_cache or ctx.mode == "mcp") else step01_entry.cache_lookup(ctx, deps)
         # 汇集/进展须发结构化事件；旧缓存一律忽略
         if hit:
             ignore = False
@@ -250,7 +251,12 @@ async def run_pipeline(
         yield step_event(1, "完成", cache_hit=False)
 
         # ---- 规则短路：原问已命中规则则跳过 step2/step3 一切模型（含有历史时）----
-        if ctx.mode == "mcp":
+        unified = ctx.mode == "mcp" and bool(cfg.get("mcp_unified", True)) and bool(cfg.get("mcp_general_enabled", True))
+        if unified:
+            # MCP 合并模式：前台判断与查资料一次完成（定向工具和查资料工具一起交给大模型），见下面 mcp_general
+            yield step_event(3, "开始")
+            rule_plan = None
+        elif ctx.mode == "mcp":
             # MCP 模式：大模型经 MCP 调第一类工具；选一般问答 / 出错 → None，照常走 2/3 步
             yield step_event(3, "开始")
             try:
@@ -269,12 +275,26 @@ async def run_pipeline(
             from pipeline import mcp_general
 
             ctx.record(2, skipped=True, reason="mcp_general")
-            yield step_event(3, "完成")
+            if not unified:
+                yield step_event(3, "完成")
             stream_ok = True
-            async for ev in mcp_general.run(ctx, deps):
+            async for ev in mcp_general.run(ctx, deps, unified=unified):
                 if ev.get("event") == "error":
                     stream_ok = False
                 yield ev
+            tgt = getattr(ctx, "mcp_targeted", None)
+            if tgt:
+                # 合并模式下大模型选了定向工具：照第一类直出（与原前台判断同一套后续代码）
+                from pipeline import step03_plan as _s3
+                from pipeline.mcp_router import _outcome_from_dict
+
+                ctx.record(3, mcp={"calls": [{"round": 1, "tool": tgt["tool"], "args": tgt["args"], "status": tgt["status"],
+                                              "canonical": tgt["payload"].get("canonical"), "summary": tgt["payload"].get("summary")}],
+                                   "decision": tgt["tool"], "status": tgt["status"], "unified": True})
+                rule_plan = _s3.commit_rule_outcome(ctx, deps, _outcome_from_dict(tgt["payload"]["outcome"]))
+            else:
+                ctx.mcp_general_done = True
+        if rule_plan is None and ctx.mode == "mcp" and cfg.get("mcp_general_enabled", True) and getattr(ctx, "mcp_general_done", False):
             if ctx.plan is None:
                 from pipeline.schemas import Plan as _Plan
 

@@ -1,0 +1,31 @@
+﻿id,功能,写法,问题,模式,费时秒,费用美元,题型,识别,路径,定位,提示/回答开头
+life-1,生命读经,标准写法,罗马书生命读经第3篇,有 MCP,2.22,0.0514,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok","{""book_title"": ""罗马书生命读经"", ""message_number"": 3}",
+life-2,生命读经,口语1,我想看罗马书生命读经第三篇,有 MCP,1.38,0.0039,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok","{""book_title"": ""罗马书生命读经"", ""message_number"": 3}",
+life-3,生命读经,口语2,帮我打开创世记生命读经第一篇,有 MCP,1.33,0.0038,生命读经,对,"MCP：get_life_study(book=创世记, message_number=1)→ok","{""book_title"": ""创世记生命读经"", ""message_number"": 1}",
+life-4,生命读经,规则识别不出,罗马书生命读经第三篇，前几天聚会有人提到，想看一下原文,有 MCP,1.28,0.0039,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=3)→ok","{""book_title"": ""罗马书生命读经"", ""message_number"": 3}",
+life-5,生命读经,出错/超出,罗马书生命读经第75篇,有 MCP,1.17,0.0039,生命读经,对,"MCP：get_life_study(book=罗马书, message_number=75)→not_found",,罗马书生命读经共 69 篇，没有第 75 篇。
+feast-1,节期纲目,标准写法,2020年夏季训练纲目第三篇,有 MCP,26.43,0.0044,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2020, ""feast_month"": ""04""}",
+feast-2,节期纲目,口语1,98冬训第六篇,有 MCP,1.57,0.0044,节期纲目,对,"MCP：get_feast_outline(year=1998, feast=冬季训练, message_number=6)→ok","{""message_number"": 6, ""feast_year"": 1998, ""feast_month"": ""07""}",
+feast-3,节期纲目,口语2,前年秋季长老训练第二篇的纲目给我看看,有 MCP,1.73,0.0049,节期纲目,对,"MCP：get_feast_outline(year=2024, feast=秋季长老训练, message_number=2)→ok","{""message_number"": 2, ""feast_year"": 2024, ""feast_month"": ""05""}",
+feast-4,节期纲目,规则识别不出,去年夏训第三篇,有 MCP,1.51,0.0044,节期纲目,对,"MCP：get_feast_outline(year=2025, feast=夏季训练, message_number=3)→ok","{""message_number"": 3, ""feast_year"": 2025, ""feast_month"": ""04""}",
+feast-5,节期纲目,出错/超出,2020年夏季训练纲目第20篇,有 MCP,1.4,0.0044,节期纲目,对,"MCP：get_feast_outline(year=2020, feast=夏季训练, message_number=20)→not_found",,2020年夏季训练共 12 篇，没有第 20 篇。
+verse-1,经文,标准写法,约三16,有 MCP,1.13,0.0034,经文,对,MCP：get_verse(reference=约3:16)→ok,"{""scripture"": ""约3:16""}",
+verse-2,经文,口语1,约翰福音三章十六节,有 MCP,1.15,0.0034,经文,对,MCP：get_verse(reference=约3:16)→ok,"{""scripture"": ""约3:16""}",
+verse-3,经文,口语2,给我看一下罗马书第八章,有 MCP,1.13,0.0034,经文,对,MCP：get_verse(reference=罗8)→ok,"{""scripture"": ""罗8""}",
+verse-4,经文,规则识别不出,约翰福音哪节讲到「神爱世人」,有 MCP,1.14,0.0034,经文,对,MCP：get_verse(reference=约3:16)→ok,"{""scripture"": ""约3:16""}",
+verse-5,经文,出错/超出,约三40,有 MCP,2.22,0.0054,经文,对,MCP：get_verse(reference=约3:40)→not_found,"{""scripture"": ""约3:40""}",约翰福音第3章只有36节，没有第40节
+note-1,经文注解,标准写法,约三16的注解,有 MCP,1.13,0.0034,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,"{""scripture"": ""约3:16""}",
+note-2,经文注解,口语1,罗马书八章二十八节的注解二,有 MCP,1.22,0.0039,注解,对,"MCP：get_verse_notes(reference=罗8:28, note_number=2)→ok","{""scripture"": ""罗8:28"", ""note_num"": 2}",
+note-3,经文注解,口语2,我想看约翰福音三章十六节底下的注解,有 MCP,1.1,0.0035,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,"{""scripture"": ""约3:16""}",
+note-4,经文注解,规则识别不出,「神爱世人」那节经文的注解,有 MCP,1.06,0.0035,注解,对,MCP：get_verse_notes(reference=约3:16)→ok,"{""scripture"": ""约3:16""}",
+note-5,经文注解,出错/超出,约三16注20,有 MCP,1.28,0.0039,注解,对,"MCP：get_verse_notes(reference=约3:16, note_number=20)→not_found","{""scripture"": ""约3:16"", ""note_num"": 20}",约3:16 只有 3 条注解，没有第20条
+topic-1,查注解,标准写法,生命相关的注解,有 MCP,3.96,0.0034,注解,对,MCP：search_topic_notes(topic=生命)→ok,"{""note_topic"": ""生命""}",
+topic-2,查注解,口语1,有哪些注解讲到基督的身体,有 MCP,1.46,0.0035,注解,对,MCP：search_topic_notes(topic=基督的身体)→ok,"{""note_topic"": ""基督的身体""}",
+topic-3,查注解,口语2,帮我找关于称义的注解,有 MCP,1.14,0.0034,注解,对,MCP：search_topic_notes(topic=称义)→ok,"{""note_topic"": ""称义""}",
+topic-4,查注解,规则识别不出,我想研读召会这个主题，把相关的注解都列给我,有 MCP,3.38,0.0034,注解,对,MCP：search_topic_notes(topic=召会)→ok,"{""note_topic"": ""召会""}",
+topic-5,查注解,出错/超出,量子力学相关的注解,有 MCP,3.78,0.0081,默认,对,MCP：未调工具,,量子力学是自然科学的题目，不属于职事信息。恢复本注解，以及倪柝声、李常受两位弟兄的职事信息，都没有以量子力学作为主题的注
+hymn-1,诗歌,标准写法,诗歌第15首,有 MCP,1.58,0.0037,诗歌,对,"MCP：get_hymn(series=big, number=15)→ok","{""hymn_series"": ""big"", ""hymn_number"": 15}",
+hymn-2,诗歌,口语1,补充本第十二首,有 MCP,1.16,0.0038,诗歌,对,"MCP：get_hymn(series=sup, number=12)→ok","{""hymn_series"": ""sup"", ""hymn_number"": 12}",
+hymn-3,诗歌,口语2,大本诗歌五百三十八首的歌词,有 MCP,1.2,0.0038,诗歌,对,"MCP：get_hymn(series=big, number=538)→ok","{""hymn_series"": ""big"", ""hymn_number"": 538}",
+hymn-4,诗歌,规则识别不出,有一首诗歌唱「自基督来住在我心」，是第几首？给我看看,有 MCP,1.16,0.0036,诗歌,对,MCP：get_hymn(lyric=自基督来住在我心)→ok,"{""hymn_series"": ""big"", ""hymn_number"": 241}",
+hymn-5,诗歌,出错/超出,诗歌第2000首,有 MCP,1.35,0.0038,诗歌,对,"MCP：get_hymn(series=big, number=2000)→not_found",,大本诗歌没有第 2000 首。

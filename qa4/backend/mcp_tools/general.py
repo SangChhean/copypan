@@ -261,6 +261,9 @@ def _passage_label(p: Any) -> tuple[str, str, str]:
     src = re.sub(r"，第[零一二三四五六七八九十百千\d]+[段节].*$", "", src).strip().strip("（）()").strip()
     book = str(getattr(p, "book_title", "") or "").strip()
     msg = str(getattr(p, "message_title", "") or "").strip()
+    msg = re.sub(r"\s*--.*$", "", msg).strip()  # 倪文集篇题后面常带「--书名」
+    if msg and (msg == book or msg in book):
+        msg = ""
     if getattr(p, "index", "") == "outline_feasts" and msg and not re.match(r"^第", msg):
         mn = loc.get("message_number")
         if mn:
@@ -815,11 +818,19 @@ class GeneralTools:
         from retrieval.service import to_passage
 
         out: list[Any] = []
+        # 书名的存法不一：文集是「李常受文集一九八一年第二册，历史与启示」（册名＋书名），生命读经是「罗马书生命读经」，
+        # 节期是「1997年感恩节特会」；用户可能只给册名或只给书名，也可能写「记／纪」不同。全部用包含匹配。
+        variants = list(dict.fromkeys([bt, bt.replace("记", "纪"), bt.replace("纪", "记")]))
+        should: list[dict[str, Any]] = []
+        for v in variants:
+            should += [
+                {"term": {"book_title.keyword": v}},
+                {"wildcard": {"book_title.keyword": f"*{v}*"}},
+                {"wildcard": {"book_title": f"*{v}*"}},
+                {"match_phrase": {"book_title": v}},
+            ]
         for lg in idx or TEXT_INDICES:
-            flt = {"bool": {"should": [
-                {"term": {"book_title": bt}}, {"term": {"book_title.keyword": bt}},
-                {"match_phrase": {"book_title": bt}},
-            ], "minimum_should_match": 1}}
+            flt = {"bool": {"should": should, "minimum_should_match": 1}}
             body = {
                 "size": size,
                 "query": {"bool": {"must": [{"match": {"text": q}}] + [{"match_phrase": {"text": w}} for w in must],
@@ -907,8 +918,12 @@ def progress_text(name: str, args: dict[str, Any]) -> str:
 # ------------------------------------------------------------------ 建服务
 
 
-def build_server(deps: Any, mats: Materials, *, per_call: int = 10) -> tuple[FastMCP, GeneralTools]:
-    """每次请求新建：工具绑定这一次的 Materials。"""
+def build_server(deps: Any, mats: Materials, *, per_call: int = 10, with_targeted: bool = False) -> tuple[FastMCP, GeneralTools]:
+    """每次请求新建：工具绑定这一次的 Materials。
+
+    with_targeted：同时挂上第一类 6 个定向工具（生命读经、节期纲目、经文、经文注解、按主题找注解、诗歌），
+    让大模型一次判断：要的是整理过的资料就直接调定向工具，否则查资料写回答。
+    """
     gt = GeneralTools(deps, mats, per_call=per_call)
     srv = FastMCP("panai-qa4-general")
     cat = devine_catalog(deps)
@@ -962,7 +977,8 @@ def build_server(deps: Any, mats: Materials, *, per_call: int = 10) -> tuple[Fas
         author：「倪柝声」或「李常受」，用户限定作者时才填。
         year_from / year_to：年代限定（只对李常受文集有效），如 1990 年代 → 1990、1997。
         sources：只查某几类资料，取值：倪柝声文集、李常受文集、生命读经、节期纲目、新约总论等、圣经真理题库。
-        book_title：只查某一本书，填完整书名（如「罗马书生命读经」「神的经纶」）。
+        book_title：只查某一本书，填书名或册名，如「罗马书生命读经」「历史与启示」「李常受文集一九八一年第二册」「1997年感恩节特会」「真理课程」。
+          资料里文集的书名存成「李常受文集一九八一年第二册，历史与启示」，填其中一部分即可。
         count：要几段，默认 10，最多 15。
         """
         args = dict(query=query, key_terms=key_terms, must_include=must_include, author=author, year_from=year_from,
@@ -989,6 +1005,13 @@ def build_server(deps: Any, mats: Materials, *, per_call: int = 10) -> tuple[Fas
         """
         return await asyncio.to_thread(gt.get_scripture, reference, bool(with_notes))
 
+    if with_targeted:
+        from mcp_tools import server as tserver
+
+        tserver.bind_deps(deps)
+        for name in tserver.TOOL_NAMES:
+            fn = getattr(tserver, name)
+            srv.add_tool(fn, name=name, description=fn.__doc__ or "")
     return srv, gt
 
 

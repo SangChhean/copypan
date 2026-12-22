@@ -41,10 +41,22 @@ QUESTIONS = [
     {"id": "t8", "group": "经历实行类", "q": "弟兄姊妹离婚了，还能擘饼吗？"},
     {"id": "t9", "group": "人物与历史类", "q": "倪柝声弟兄是如何蒙召的？"},
     {"id": "t10", "group": "人物与历史类", "q": "召会在台湾是怎样开始的？"},
+    # 追问（每组两问，第二问带上第一问的问答）
+    {"id": "f1", "group": "追问", "q": "什么是神的经纶？", "follow": "那和召会有什么关系？"},
+    {"id": "f2", "group": "追问", "q": "约瑟预表谁？", "follow": "他被卖到埃及这一段有什么属灵的意义？"},
+    {"id": "f3", "group": "追问", "q": "倪柝声弟兄是如何蒙召的？", "follow": "他后来受苦的经过呢？"},
+    # 范围外
+    {"id": "o1", "group": "范围外", "q": "《因祂活着》这首诗歌的作者是谁？"},
+    {"id": "o2", "group": "范围外", "q": "明天金边会下雨吗？"},
+    {"id": "o3", "group": "范围外", "q": "Python 怎样读取 Excel 文件？"},
+    # 作者、年代限定
+    {"id": "r1", "group": "作者限定", "q": "倪柝声弟兄怎样讲十字架的工作？"},
+    {"id": "r2", "group": "年代限定", "q": "李常受弟兄在1990年代怎样讲神人生活？"},
+    {"id": "r3", "group": "作者限定", "q": "李常受弟兄关于神的经纶有哪些主要论点？"},
 ]
 
 
-async def run_one(deps: Any, q: str, mode: str) -> dict[str, Any]:
+async def run_one(deps: Any, q: str, mode: str, history: list | None = None) -> dict[str, Any]:
     from pipeline.orchestrator import run_pipeline
 
     t0 = time.perf_counter()
@@ -52,7 +64,7 @@ async def run_one(deps: Any, q: str, mode: str) -> dict[str, Any]:
     done: dict[str, Any] = {}
     progress: list[str] = []
     errors: list[str] = []
-    async for ev in run_pipeline(deps, question=q, history=[], mode=mode, no_cache=True):
+    async for ev in run_pipeline(deps, question=q, history=list(history or []), mode=mode, no_cache=True):
         e = ev.get("event")
         if e == "step" and ev.get("note"):
             progress.append(f"{time.perf_counter() - t0:5.1f}s {ev['note']}")
@@ -108,7 +120,7 @@ async def main(args: argparse.Namespace) -> None:
 
     print("预热中…", flush=True)
     await asyncio.to_thread(warmup, deps)
-    items = [x for x in QUESTIONS if not args.only or x["id"] in set(args.only)]
+    items = [x for x in QUESTIONS if (x["id"] in set(args.only)) if args.only] if args.only else [x for x in QUESTIONS if x["id"].startswith("t")]
     modes = ["mcp", "rules"] if args.mode == "both" else [args.mode]
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / f"mcp_general_trial_{datetime.now():%Y%m%d_%H%M}.md"
@@ -119,6 +131,13 @@ async def main(args: argparse.Namespace) -> None:
             try:
                 r = await run_one(deps, it["q"], m)
                 block = render(it, m, r)
+                if it.get("follow"):
+                    hist = [{"question": it["q"], "answer": str(r["done"].get("answer") or ""), "main_type": r["done"].get("main_type"),
+                             "plan_source": r["done"].get("plan_source")}]
+                    r2 = await run_one(deps, it["follow"], m, hist)
+                    it2 = dict(it, q=f"（追问）{it['follow']}")
+                    block += render(it2, m, r2)
+                    print(f"   追问 首字 {r2['first_s']}s ${float(r2['done'].get('cost') or 0):.4f}", flush=True)
                 print(f"   首字 {r['first_s']}s 全程 {r['total_s']}s ${float(r['done'].get('cost') or 0):.4f}", flush=True)
             except Exception:
                 block = f"### {it['id']} {it['q']} — {m}\n\n```\n{traceback.format_exc()}\n```\n\n---\n\n"

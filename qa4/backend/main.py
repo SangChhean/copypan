@@ -80,6 +80,14 @@ def create_app(
     app.state.settings = settings
     app.state.redis_store = store
     app.state.auth = auth
+    try:
+        from core.conversations import ConversationStore
+
+        # 对话记录：与用户放在同一个 SQLite
+        app.state.conversations = ConversationStore(settings.data_dir / "qa4_users.db")
+    except Exception as e:  # pragma: no cover
+        logger.warning("对话记录未启用: %s", type(e).__name__)
+        app.state.conversations = None
     app.state.es = es
     app.state.neo4j = neo
 
@@ -214,6 +222,9 @@ def create_app(
     app.include_router(feedback_routes.router)
     app.include_router(admin_routes.router)
     app.include_router(qa_routes.router)
+    from api import conv_routes
+
+    app.include_router(conv_routes.router)
     app.include_router(media_routes.router)
     app.include_router(reading_routes.router)
 

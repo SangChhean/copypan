@@ -1,8 +1,9 @@
 {
-  "qa_mode": "rules",
+  "qa_mode": "mcp",
   "mcp_route_max_tokens": 4000,
   "mcp_route_max_rounds": 2,
   "mcp_general_enabled": true,
+  "mcp_unified": true,
   "mcp_general_max_rounds": 8,
   "mcp_general_char_budget": 50000,
   "mcp_general_per_call": 10,
