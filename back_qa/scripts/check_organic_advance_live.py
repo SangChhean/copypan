@@ -20,6 +20,8 @@ import asyncio
 import io
 import json
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,9 +36,16 @@ except ImportError:
     pass
 
 from back_qa.qa import organic_advance as oa  # noqa: E402
-from back_qa.qa.qa_service import STEP3_MODEL, _calc_cost, _call_llm, _safe_parse_json  # noqa: E402
+from back_qa.qa.qa_service import STEP3_MODEL, _call_llm, _safe_parse_json  # noqa: E402
+from back_qa.qa.usage_pricing import compute_cost, find_price  # noqa: E402
 
 CASES_PATH = Path(__file__).resolve().parent / "organic_advance_cases.json"
+
+
+def _cost(usage) -> float:
+    """按官方价（与费用页同一张价格表）。"""
+    units = {"input": usage.input_tokens, "output": usage.output_tokens}
+    return compute_cost(find_price("claude", STEP3_MODEL, datetime.now(timezone.utc)), units) or 0.0
 
 
 async def main(cases_path: Path = CASES_PATH) -> None:
@@ -45,6 +54,8 @@ async def main(cases_path: Path = CASES_PATH) -> None:
     n_ok = 0
     n_scored = 0
     n_bad_json = 0
+    n_failed_call = 0
+    times: list[float] = []
     failed: list[str] = []
     wrongly_hit: list[str] = []  # 不应命中却走了纲目（最严重）
     for group, items in cases.items():
@@ -65,15 +76,18 @@ async def main(cases_path: Path = CASES_PATH) -> None:
                     print(f"    词条「{g['term']}」 默认={g['default']} 相关={g['related']}")
                 box: list = []
 
-                async def call_llm(prompt, model, temperature, max_tokens):
-                    text, usage = await _call_llm(prompt, model, temperature=temperature, max_tokens=max_tokens)
+                async def call_llm(prompt, model, temperature, max_tokens, **kw):
+                    text, usage = await _call_llm(prompt, model, temperature=temperature, max_tokens=max_tokens, **kw)
                     box.append((text, usage))
                     return text, usage
 
+                t0 = time.perf_counter()
                 res = await oa.judge(q, pre, call_llm)
-                cost = sum(_calc_cost(STEP3_MODEL, u) for _t, u in box)
+                times.append(time.perf_counter() - t0)
+                cost = sum(_cost(u) for _t, u in box)
                 total_cost += cost
                 if not box:
+                    n_failed_call += 1
                     print("  haiku: 调用失败或超时")
                 for text, _u in box:
                     print(f"  haiku raw: {(text or '').strip()[:400]}")
@@ -91,7 +105,7 @@ async def main(cases_path: Path = CASES_PATH) -> None:
                         print(f"  核查: {'无效：' + reason if reason else '有效'}")
                     else:
                         print("  核查: 不需要（Haiku 判断不是进展）")
-                print(f"  cost: ${cost:.6f}")
+                print(f"  cost: ${cost:.6f}  {times[-1]:.2f}s")
 
             if res is None:
                 print("  最终: 走正常问答")
@@ -122,7 +136,10 @@ async def main(cases_path: Path = CASES_PATH) -> None:
     print(f"不应命中却走了纲目（必须为 0）：{len(wrongly_hit)}")
     for line in wrongly_hit:
         print(f"  ✗ {line}")
-    print(f"JSON 解析失败：{n_bad_json}")
+    print(f"JSON 解析失败：{n_bad_json}；调用失败或超时：{n_failed_call}")
+    if times:
+        print(f"调用 {len(times)} 次（思考{'打开' if oa.JUDGE_THINKING else '关闭'}）："
+              f"平均 {sum(times) / len(times):.2f}s，最长 {max(times):.2f}s，每题 ${total_cost / len(times):.6f}")
     if failed:
         print("全部不符合预期的题目：")
         for line in failed:

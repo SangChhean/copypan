@@ -51,7 +51,7 @@ class FakeLLM:
         self.delay = delay
         self.calls: list[tuple] = []
 
-    async def __call__(self, prompt, model, temperature, max_tokens):
+    async def __call__(self, prompt, model, temperature, max_tokens, extra_kwargs=None):
         self.calls.append((prompt, model, temperature, max_tokens))
         if self.delay:
             await asyncio.sleep(self.delay)
@@ -405,8 +405,31 @@ class JudgeTest(unittest.TestCase):
     def test_out_of_candidate_titles_dropped(self):
         res = self._run(FakeLLM(_reply(True, ["不存在的文章", "神的经纶", "神的经纶"])))
         self.assertEqual(res["titles"], ["神的经纶"])
-        # 全部在候选外 → None
-        self.assertIsNone(self._run(FakeLLM(_reply(True, ["圣殿以外的东西"]))))
+
+    def test_all_outside_candidates_use_default(self):
+        with self.assertLogs("qa", level="INFO") as logs:
+            res = self._run(FakeLLM(_reply(True, ["圣殿以外的东西"])))
+        self.assertEqual(res["titles"], ["神的经纶"])
+        self.assertTrue(any("改用默认篇" in line for line in logs.output))
+        # 没有选篇、或有两个词条组：照旧不输出
+        self.assertIsNone(self._run(FakeLLM(_reply(True, []))))
+        q = "神的经纶和神的分赐在职事中各有什么进展？"
+        self.assertIsNone(self._run(FakeLLM(_reply(True, ["别的"], evidence="各有什么进展")), q, oa.prefilter(q)))
+        # 英文没有词条组
+        q = "How did God's economy develop in the ministry?"
+        self.assertIsNone(self._run(FakeLLM(_reply(True, ["别的"], evidence="develop")), q, oa.prefilter(q)))
+
+    def test_thinking_switch(self):
+        seen = {}
+
+        async def llm(prompt, model, temperature, max_tokens, **kw):
+            seen.update(kw, max_tokens=max_tokens)
+            return _reply(True, ["神的经纶"]), None
+        for on, tokens in ((False, oa.JUDGE_MAX_TOKENS), (True, oa.JUDGE_THINKING_MAX_TOKENS)):
+            seen.clear()
+            with mock.patch.object(oa, "JUDGE_THINKING", on):
+                self.assertIsNotNone(self._run(llm))
+            self.assertEqual((seen["max_tokens"], "extra_kwargs" in seen), (tokens, on))
 
     def test_truncated_over_three(self):
         q = "神的经纶、神的分赐、神的行政、神人调和在职事中的进展"
@@ -551,7 +574,7 @@ class EvidenceTest(unittest.TestCase):
         self.assertIsNotNone(self._judge(q, ["神的经纶"], "in the ministry develop"))
 
     def test_chinese_still_contiguous(self):
-        # 中文不放宽词序
+        # 中文可以漏字，但不放宽词序
         self.assertEqual(
             oa.check_evidence("神的经纶在职事中如何发展？", "如何发展在职事中"), "证据不在问题里"
         )
@@ -579,6 +602,102 @@ class EvidenceLeadingTest(unittest.TestCase):
         self.assertEqual(oa.check_evidence(q, "在"), "证据不在问题里")
         # 去掉虚词后仍要有问进展的意思
         self.assertEqual(oa.check_evidence(q, "在职事中"), "证据没有问进展的意思")
+
+
+class EvidenceLooseTest(unittest.TestCase):
+    """中文证据漏了中间的字，或把「怎样、怎么、如何」互换，仍算在问题里。"""
+
+    def test_missing_chars(self):
+        for q, ev in (
+            ("神的分赐在职事信息中如何推进？", "在职事中如何推进"),
+            ("职事中关于神的国的看见是怎样逐步加深的？", "职事中的看见如何逐步加深？"),
+            ("神的分賜在職事信息中怎麼推進？", "在职事中怎样推进"),
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev), "")
+
+    def test_other_checks_kept(self):
+        q = "神的分赐在职事信息的历史中如何推进的呢？"
+        for ev, want in (
+            ("在历史如何推进", "证据含「历史」"),
+            ("在职事中", "证据没有问进展的意思"),
+            ("在职事中进", "证据没有问进展的意思"),  # 靠漏字通过的，只剩一个字不够
+            ("推进如何", "证据不在问题里"),
+            ("在职事中如何加深", "证据不在问题里"),
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(oa.check_evidence(q, ev), want)
+        # 连续出现的，剩一个字照旧
+        self.assertEqual(oa.check_evidence("神的分赐变", "变"), "")
+
+
+class BookContentTest(unittest.TestCase):
+    """「〈书卷〉的结晶意义」问的是那一卷书，不算命中。"""
+
+    def test_book_not_hit(self):
+        for q in (
+            "罗马书的结晶意义如何推进？", "《羅馬書》的結晶意義如何推進？", "约翰福音结晶意义的进展",
+            "启示录的结晶意义在职事中的进展", "希伯来书之结晶意义有什么发展", "以弗所的结晶意义如何推进",
+            "林前的结晶意义如何推进", "弗的结晶意义如何推进", "李弟兄对弗的结晶意义如何推进",
+            "撒母耳记的结晶意义如何推进", "雅歌和诗篇的结晶意义如何推进",
+        ):
+            with self.subTest(q=q):
+                self.assertIsNone(oa.prefilter(q))
+
+    def test_still_hit(self):
+        for q in ("圣经的结晶意义在职事中的进展", "圣经结晶意义的进展", "结晶意义的进展", "職事中聖經的結晶意義如何發展"):
+            with self.subTest(q=q):
+                self.assertEqual(_defaults(oa.prefilter(q)), ["圣经的结晶意义"])
+        # 单字简称若是别的词的一部分，不当成书卷
+        self.assertEqual(oa._book_before("亮光出来", 4), 0)
+
+    def test_other_terms_still_hit(self):
+        self.assertEqual(_defaults(oa.prefilter("罗马书的结晶意义和神的经纶在职事中的进展")), ["神的经纶"])
+        # 书卷名后面不是「结晶意义」时不受影响
+        self.assertEqual(_defaults(oa.prefilter("约翰福音里神的经纶如何发展")), _defaults(oa.prefilter("福音，神的经纶如何发展")))
+
+
+class MixedTitlesTest(unittest.TestCase):
+    """混合题：只出现在其他问题里的词条不选篇。"""
+
+    def _titles(self, q, titles, remaining, evidence):
+        res = asyncio.run(oa.judge(q, oa.prefilter(q), FakeLLM(_reply(True, titles, remaining, evidence))))
+        return res and res["titles"]
+
+    def test_extra_title_dropped(self):
+        for q, titles, remaining, ev, want in (
+            ("神的经纶在职事中如何发展？它和神的分赐有什么关系？", ["神的经纶", "神的分赐"],
+             "神的经纶和神的分赐有什么关系？", "在职事中如何发展", ["神的经纶"]),
+            # 「身体的一」那篇同时是「基督的身体」的相关篇，照样去掉
+            ("基督的身体有何进展；身体的一是什么意思", ["基督生机的身体", "基督身体的一"],
+             "身体的一是什么意思？", "有何进展", ["基督生机的身体"]),
+            # 次序相反、换行分句、证据有漏字
+            ("什么是神的分赐\n神的经纶在职事信息中怎样发展", ["神的分赐", "神的经纶"],
+             "什么是神的分赐？", "在职事中如何发展", ["神的经纶"]),
+        ):
+            with self.subTest(q=q):
+                self.assertEqual(self._titles(q, titles, remaining, ev), want)
+
+    def test_all_dropped(self):
+        q = "神的经纶在职事中如何发展？它和神的分赐有什么关系？"
+        self.assertIsNone(self._titles(q, ["神的分赐"], "神的经纶和神的分赐有什么关系？", "在职事中如何发展"))
+
+    def test_not_affected(self):
+        q = "神的经纶和神的分赐在职事中各有什么进展？"
+        both = ["神的经纶", "神的分赐"]
+        self.assertEqual(self._titles(q, both, "", "各有什么进展"), both)
+        # 两个主题都在问进展的那一句里
+        q += "神的分赐是什么意思？"
+        self.assertEqual(self._titles(q, both, "神的分赐是什么意思？", "各有什么进展"), both)
+        # 各句都在问进展：词条没有进入其他问题
+        q = "神的经纶如何发展？神的分赐如何加深？什么是得胜者？"
+        self.assertEqual(self._titles(q, both, "什么是得胜者？", "如何发展"), both)
+
+    def test_evidence_sentence_unknown(self):
+        # 证据跨了两句，定位不到 → 不做这一步
+        q = "神的经纶在职事中如何？发展了吗？什么是神的分赐？"
+        both = ["神的经纶", "神的分赐"]
+        self.assertEqual(self._titles(q, both, "什么是神的分赐？", "在职事中如何发展"), both)
 
 
 class FollowerTermsTest(unittest.TestCase):
