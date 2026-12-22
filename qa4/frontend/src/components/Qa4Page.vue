@@ -34,7 +34,7 @@
             class="qa-daily-usage"
             :class="usageLevelClass"
           >{{ usageDisplayText }}</span>
-          <button type="button" class="qa-new-chat-btn" @click="newConversation">+ 新对话</button>
+          <button type="button" class="qa-new-chat-btn" title="新对话" @click="newConversation">+<span class="qa-new-chat-text"> 新对话</span></button>
           <a-dropdown placement="bottomRight">
             <a-avatar class="qa-user-avatar">{{ avatarText }}</a-avatar>
             <template #overlay>
@@ -383,7 +383,7 @@
         <a-textarea
           v-if="!voiceMode"
           v-model:value="input"
-          placeholder="请输入问题（支持简体、繁體、English，切换输入法提问，答案语言自动跟随）"
+          :placeholder="inputPlaceholder"
           :auto-size="{ minRows: 1, maxRows: 5 }"
           :maxlength="500"
           :disabled="loading"
@@ -485,6 +485,7 @@ import {
   applyEvent,
   renderCitationsMarkdown,
   decorateAnswerHtml,
+  relayoutStoredHtml,
   chooseFollowupQuestion,
   truncateHistory,
   formatNotFoundMessage,
@@ -599,9 +600,14 @@ const convs = ref([])
 const convsLoading = ref(false)
 const currentConvId = ref('')
 const sidebarOpen = ref(readSidebarPref())
+const inputPlaceholder =
+  typeof window !== 'undefined' && window.innerWidth <= 768
+    ? '请输入问题（简体、繁體、English 皆可）'
+    : '请输入问题（支持简体、繁體、English，切换输入法提问，答案语言自动跟随）'
 const currentConvTitle = computed(() => (convs.value.find((c) => c.id === currentConvId.value) || {}).title || '')
 
 function readSidebarPref() {
+  if (typeof window !== 'undefined' && window.innerWidth <= 768) return false
   try {
     const v = localStorage.getItem('qa4_sidebar_open')
     if (v === '0') return false
@@ -651,7 +657,11 @@ async function openConversation(id) {
     const rows = []
     for (const it of c.messages || []) {
       if (it.role === 'user') rows.push({ id: seq++, role: 'user', content: it.content })
-      else rows.push({ ...newAssistantMsg(''), ...(it.data || {}), id: seq++, loading: false, translating: false })
+      else {
+        const r = { ...newAssistantMsg(''), ...(it.data || {}), id: seq++, loading: false, translating: false }
+        if (r.html) r.html = relayoutStoredHtml(r.html)
+        rows.push(r)
+      }
     }
     // 对比两栏用 compareGroup 配对：换成新号，免得和本页新问的撞号
     const remap = new Map()
@@ -1123,13 +1133,16 @@ async function streamInto(asst, q, opts = {}) {
     await streamAsk(q, opts.history ?? historyPayload(), async (ev) => {
       st = applyEvent(st, ev)
       if (ev.event === 'step') {
-        asst.stepHint = ev.note
+        // 写到响应式那一行（asst 是推进列表前的原对象，直接改它页面不会更新）
+        const hintRow = messageRowById(asst.id) || asst
+        hintRow.stepHint = ev.note
           ? ev.note
           : `步骤 ${ev.step}` + (ev.subq != null ? ` · 子问题 ${ev.subq}` : '')
         updateSubqProgress(asst, st)
       }
       if (ev.event === 'outline') {
-        asst.outline = Array.isArray(ev.items) ? ev.items : []
+        const olRow = messageRowById(asst.id) || asst
+        olRow.outline = Array.isArray(ev.items) ? ev.items : []
       }
       if (ev.event === 'plan') {
         asst.plan = ev
@@ -2059,6 +2072,12 @@ async function stopAndTranscribe() {
   line-height: 1.4;
   color: var(--color-text);
 }
+.qa-answer-body :deep(.a-gap) {
+  height: 0.75em;
+}
+.qa-answer-body :deep(strong) {
+  font-weight: 600;
+}
 .qa-answer-body :deep(.quote) {
   background: #fff8e6;
 }
@@ -2648,9 +2667,12 @@ async function stopAndTranscribe() {
     box-sizing: border-box;
   }
   .qa-logo-text {
-    font-size: 22px;
+    font-size: 19px;
     line-height: 1.25;
   }
+  .qa-new-chat-text { display: none; }
+  .qa-new-chat-btn { white-space: nowrap; padding: 2px 10px; }
+  .qa-daily-usage { font-size: 12px; white-space: nowrap; }
   .qa-footer {
     position: fixed;
     bottom: 0;
@@ -2669,6 +2691,10 @@ async function stopAndTranscribe() {
     scroll-padding-top: calc(8px + env(safe-area-inset-top, 0px) + 56px);
     scroll-padding-bottom: calc(max(140px, 32vh) + env(safe-area-inset-bottom, 0px));
   }
+  .qa-input-wrap { padding: 6px 8px; gap: 6px; }
+  .qa-submit-btn { min-width: 52px; padding: 0 12px; height: 38px; }
+  .qa-compare-btn { margin-left: 0; padding: 0 8px; }
+  .qa-textarea { font-size: 15px !important; }
   .qa-welcome { margin-top: 24px; }
   .qa-bubble-user { max-width: 92%; }
   .qa-bubble-assistant { max-width: 100%; }

@@ -131,7 +131,7 @@ function commitEdit(c) {
 .cs-danger { color: #c0392b; }
 .cs-mask { display: none; }
 @media (max-width: 768px) {
-  .cs-root { position: fixed; left: 0; top: 0; bottom: 0; box-shadow: 4px 0 20px rgba(0, 0, 0, 0.12); }
-  .cs-mask { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); z-index: 25; }
+  .cs-root { position: fixed; left: 0; top: 0; bottom: 0; z-index: 210; box-shadow: 4px 0 20px rgba(0, 0, 0, 0.12); }
+  .cs-mask { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); z-index: 200; }
 }
 </style>

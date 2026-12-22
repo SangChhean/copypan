@@ -196,20 +196,52 @@ function decorateInline(chunk) {
     .replace(/〔未核实〕/g, '<mark class="unverified">〔未核实〕</mark>')
 }
 
-/** 对正文做朴素 HTML 标记（非 Markdown）。「## 」「### 」行转标题；半行不报错。 */
+/** 对正文做朴素 HTML 标记（非 Markdown）。「## 」「### 」行、整行「**小标题**」转标题；行内「**粗体**」转粗体；
+ *  相邻正文行用换行连接，空行转段落间距。半行不报错。 */
 export function decorateAnswerHtml(body) {
+  return layoutAnswerLines(body, decorateInline)
+}
+
+/** 旧版对话记录里存的 html 仍是“\n 分行”的样子：只做分段与粗体，不再套引文标记。 */
+export function relayoutStoredHtml(html) {
+  const s = String(html || '')
+  if (!s.includes('\n') || s.includes('a-gap') || s.includes('<br>')) return s
+  return layoutAnswerLines(s, (x) => x)
+}
+
+function layoutAnswerLines(body, inline) {
   const lines = String(body || '').split(/\r?\n/)
-  return lines
-    .map((line) => {
-      if (line.startsWith('### ')) {
-        return `<div class="a-sub">${decorateInline(line.slice(4))}</div>`
-      }
-      if (line.startsWith('## ')) {
-        return `<div class="a-title">${decorateInline(line.slice(3))}</div>`
-      }
-      return decorateInline(line)
-    })
-    .join('\n')
+  const out = []
+  let prevText = false
+  for (const line of lines) {
+    let html = null
+    let kind = 'text'
+    const m = line.match(/^\s*\*\*([^*]+)\*\*\s*$/)
+    if (line.startsWith('### ')) {
+      html = `<div class="a-sub">${inline(line.slice(4))}</div>`
+      kind = 'head'
+    } else if (line.startsWith('## ')) {
+      html = `<div class="a-title">${inline(line.slice(3))}</div>`
+      kind = 'head'
+    } else if (m) {
+      html = `<div class="a-sub">${inline(m[1])}</div>`
+      kind = 'head'
+    } else if (!line.trim()) {
+      kind = 'gap'
+    } else {
+      html = inline(line).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    }
+    if (kind === 'gap') {
+      if (out.length) out.push('<div class="a-gap"></div>')
+      prevText = false
+      continue
+    }
+    if (kind === 'text' && prevText) out.push('<br>')
+    out.push(html)
+    prevText = kind === 'text'
+  }
+  while (out.length && out[out.length - 1] === '<div class="a-gap"></div>') out.pop()
+  return out.join('')
 }
 
 export function chooseFollowupQuestion(cand) {
